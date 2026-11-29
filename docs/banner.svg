@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="360" viewBox="0 0 960 360">
+  <defs>
+    <linearGradient id="sl-top" x1="78" y1="28" x2="280" y2="28" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ff3b00"/>
+      <stop offset="1" stop-color="#ffb205"/>
+    </linearGradient>
+    <linearGradient id="sl-ul" x1="0" y1="78" x2="78" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ff4800"/>
+      <stop offset="1" stop-color="#e81600"/>
+    </linearGradient>
+    <linearGradient id="sl-ld" x1="0" y1="78" x2="134" y2="156" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fd1800"/>
+      <stop offset="1" stop-color="#ff6a00"/>
+    </linearGradient>
+    <linearGradient id="sl-mid" x1="78" y1="128" x2="202" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ff4e00"/>
+      <stop offset="1" stop-color="#ff9402"/>
+    </linearGradient>
+    <linearGradient id="sl-rd" x1="146" y1="100" x2="280" y2="178" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ff7a00"/>
+      <stop offset="1" stop-color="#ffb808"/>
+    </linearGradient>
+    <linearGradient id="sl-lr" x1="202" y1="256" x2="280" y2="178" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ff4500"/>
+      <stop offset="1" stop-color="#ffa605"/>
+    </linearGradient>
+    <linearGradient id="sl-bot" x1="0" y1="228" x2="202" y2="228" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fd1400"/>
+      <stop offset="1" stop-color="#ff8e02"/>
+    </linearGradient>
+  </defs>
+  <rect width="960" height="360" rx="16" fill="#111111"/>
+  <g transform="translate(368 42) scale(0.8)">
+    <path fill="url(#sl-top)" d="M78 0H280L224 56H78Z"/>
+    <path fill="url(#sl-ul)" d="M78 0L0 78H56L78 56Z"/>
+    <path fill="url(#sl-ld)" d="M0 78L78 156H134L56 78Z"/>
+    <path fill="url(#sl-mid)" d="M78 100L134 156H202V100Z"/>
+    <path fill="url(#sl-rd)" d="M146 100L224 178H280L202 100Z"/>
+    <path fill="url(#sl-lr)" d="M224 178H280L202 256V200Z"/>
+    <path fill="url(#sl-bot)" d="M56 200H202V256H0Z"/>
+  </g>
+  <text x="480" y="308" text-anchor="middle" fill="#f2f4f8" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="24" font-weight="600" letter-spacing="10">STRIKE LABS</text>
+</svg>

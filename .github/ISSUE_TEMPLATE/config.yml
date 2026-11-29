@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation
+    url: https://github.com/tharindu-dm/StrikeLabs/blob/main/docs/README.md
+    about: Architecture, protocol notes, and subsystem guides
+  - name: Security Vulnerability Reporting
+    url: https://github.com/tharindu-dm/StrikeLabs/security/advisories/new
+    about: Report security issues privately instead of opening a public issue

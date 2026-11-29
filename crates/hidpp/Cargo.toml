@@ -1,0 +1,18 @@
+[package]
+name = "strikelabs-hidpp"
+description = "Logitech HID++ 2.0 discovery, lighting, DPI, and onboard profile backup/restore"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+
+[features]
+# Simulated hardware for tests.
+fake = []
+
+[dev-dependencies]
+strikelabs-hidpp = { path = ".", features = ["fake"] }

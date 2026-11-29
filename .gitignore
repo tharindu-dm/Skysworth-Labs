@@ -1,0 +1,33 @@
+# Build artifacts
+target/
+node_modules/
+dist/
+app/src-tauri/gen/
+
+# Vendor material kept locally for research: never commit it
+reference/
+re/
+
+# Kernel module build output
+*.ko
+*.o
+*.mod
+*.mod.c
+*.order
+*.symvers
+
+# Local agent / dev scratch and logs
+.superpowers/
+*.log
+.env
+.env.*
+!.env.example
+
+# Editor & OS files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.vscode/
+.idea/

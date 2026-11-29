@@ -1,0 +1,168 @@
+//! The fan switch and the cool power limit, against a pretend /sys.
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
+use strikelabs_common::root::{FanMode, RootResponse};
+use strikelabs_rootd::{handle_line, power::Power, Controls};
+
+struct Machine {
+    sys: PathBuf,
+    run: PathBuf,
+}
+
+impl Machine {
+    fn new() -> Self {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!("strikelabs-power-{}-{n}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let machine = Self { sys: root.join("sys"), run: root.join("run") };
+        for dir in ["class/hwmon/hwmon4", "class/powercap/intel-rapl:0"] {
+            fs::create_dir_all(machine.sys.join(dir)).unwrap();
+        }
+        fs::create_dir_all(&machine.run).unwrap();
+        machine.put("class/hwmon/hwmon4/name", "hp\n");
+        machine.put("class/hwmon/hwmon4/pwm1_enable", "2\n");
+        machine.put(LONG, "45000000\n");
+        machine.put(SHORT, "115000000\n");
+        machine
+    }
+    fn power(&self) -> Power {
+        Power::new(self.sys.clone(), self.run.clone())
+    }
+    fn put(&self, path: &str, value: &str) {
+        fs::write(self.sys.join(path), value).unwrap();
+    }
+    fn get(&self, path: &str) -> String {
+        fs::read_to_string(self.sys.join(path)).unwrap().trim().to_string()
+    }
+    fn limits(&self) -> (String, String) {
+        (self.get(LONG), self.get(SHORT))
+    }
+}
+
+const LONG: &str = "class/powercap/intel-rapl:0/constraint_0_power_limit_uw";
+const SHORT: &str = "class/powercap/intel-rapl:0/constraint_1_power_limit_uw";
+const PWM: &str = "class/hwmon/hwmon4/pwm1_enable";
+
+fn cool() -> (String, String) {
+    ("25000000".into(), "60000000".into())
+}
+fn original() -> (String, String) {
+    ("45000000".into(), "115000000".into())
+}
+
+#[test]
+fn cool_limits_power_and_off_puts_it_back() {
+    let machine = Machine::new();
+    let mut power = machine.power();
+    power.set_cool(true).unwrap();
+    assert_eq!(machine.limits(), cool());
+    // Asking again must not save the cool values as the originals.
+    power.set_cool(true).unwrap();
+    power.set_cool(false).unwrap();
+    assert_eq!(machine.limits(), original());
+    assert_eq!(fs::read_dir(&machine.run).unwrap().count(), 0);
+}
+
+#[test]
+fn off_without_cool_changes_nothing() {
+    let machine = Machine::new();
+    machine.put(LONG, "30000000\n");
+    machine.power().set_cool(false).unwrap();
+    assert_eq!(machine.get(LONG), "30000000");
+}
+
+#[test]
+fn a_limit_changed_by_something_else_is_set_again_only_while_cool() {
+    let machine = Machine::new();
+    let mut power = machine.power();
+    power.set_cool(true).unwrap();
+    machine.put(LONG, "45000000\n");
+    power.reassert().unwrap();
+    assert_eq!(machine.limits(), cool());
+    power.set_cool(false).unwrap();
+    machine.put(LONG, "33000000\n");
+    power.reassert().unwrap();
+    assert_eq!(machine.get(LONG), "33000000");
+}
+
+#[test]
+fn max_fan_is_kept_until_auto() {
+    let machine = Machine::new();
+    let mut power = machine.power();
+    power.set_fan(FanMode::Max).unwrap();
+    assert_eq!(machine.get(PWM), "0");
+    machine.put(PWM, "2\n");
+    power.reassert().unwrap();
+    assert_eq!(machine.get(PWM), "0");
+    power.set_fan(FanMode::Auto).unwrap();
+    assert_eq!(machine.get(PWM), "2");
+    machine.put(PWM, "1\n");
+    power.reassert().unwrap();
+    assert_eq!(machine.get(PWM), "1");
+}
+
+#[test]
+fn a_missing_fan_driver_is_named() {
+    let machine = Machine::new();
+    fs::remove_dir_all(machine.sys.join("class/hwmon/hwmon4")).unwrap();
+    let error = machine.power().set_fan(FanMode::Max).unwrap_err().to_string();
+    assert!(error.contains("fan driver"), "{error}");
+}
+
+#[test]
+fn a_new_start_restores_what_a_crash_left() {
+    let machine = Machine::new();
+    let mut crashed = machine.power();
+    crashed.set_cool(true).unwrap();
+    crashed.set_fan(FanMode::Max).unwrap();
+    drop(crashed);
+    machine.power().restore().unwrap();
+    assert_eq!(machine.limits(), original());
+    assert_eq!(machine.get(PWM), "2");
+}
+
+#[test]
+fn a_failed_fan_restore_still_restores_power() {
+    let machine = Machine::new();
+    machine.power().set_cool(true).unwrap();
+    fs::remove_file(machine.sys.join(PWM)).unwrap();
+    fs::create_dir(machine.sys.join(PWM)).unwrap();
+    assert!(machine.power().restore().is_err());
+    assert_eq!(machine.limits(), original());
+}
+
+#[test]
+fn a_machine_without_a_power_limit_reports_it() {
+    let machine = Machine::new();
+    fs::remove_dir_all(machine.sys.join("class/powercap")).unwrap();
+    assert!(machine.power().set_cool(true).is_err());
+    assert_eq!(fs::read_dir(&machine.run).unwrap().count(), 0);
+}
+
+#[test]
+fn requests_reach_the_controls() {
+    let machine = Machine::new();
+    let controls = Controls::new(machine.power());
+    let reply = handle_line("{\"v\":1,\"cmd\":\"set_cool\",\"on\":true}\n", &controls);
+    assert_eq!(reply, RootResponse::Done);
+    assert_eq!(machine.limits(), cool());
+    let reply = handle_line("{\"v\":1,\"cmd\":\"set_fan\",\"mode\":\"max\"}\n", &controls);
+    assert_eq!(reply, RootResponse::Done);
+    assert_eq!(machine.get(PWM), "0");
+    // Anything but the two named modes is refused.
+    let reply = handle_line("{\"v\":1,\"cmd\":\"set_fan\",\"mode\":\"1\"}\n", &controls);
+    assert!(matches!(reply, RootResponse::Error(_)), "{reply:?}");
+}
+
+#[test]
+fn a_restore_from_outside_is_not_undone() {
+    let machine = Machine::new();
+    let mut running = machine.power();
+    running.set_cool(true).unwrap();
+    // As the uninstall script does while the service still runs.
+    machine.power().restore().unwrap();
+    running.reassert().unwrap();
+    assert_eq!(machine.limits(), original());
+}

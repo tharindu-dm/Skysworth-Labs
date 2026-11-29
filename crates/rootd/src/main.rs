@@ -1,0 +1,157 @@
+//! `strikelabs-rootd`: started by systemd on the first connection to its socket.
+use serde::Deserialize;
+use std::error::Error;
+use std::fs;
+use std::os::fd::FromRawFd;
+use std::os::unix::net::UnixListener;
+use std::path::Path;
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
+use strikelabs_rootd::network::{Network, Programs};
+use strikelabs_rootd::{peer_uid, power::Power, restore_fans, serve_client, Controls};
+
+const CONFIG: &str = "/etc/strikelabs/rootd.json";
+/// Holds the saved originals; cleared by a reboot, which also resets the hardware.
+const RUN: &str = "/run/strikelabs";
+/// How often chosen settings are written again if something changed them.
+const REASSERT: Duration = Duration::from_secs(10);
+/// How soon a newly started app or a changed link is picked up.
+const FOLLOW: Duration = Duration::from_secs(1);
+const USAGE: &str = "usage: strikelabs-rootd [--restore] [--teardown] [--dry-run]";
+
+#[derive(Deserialize)]
+struct Config {
+    allowed_uid: u32,
+}
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let (mut restore, mut teardown, mut dry_run) = (false, false, false);
+    for argument in std::env::args().skip(1) {
+        match argument.as_str() {
+            "--restore" => restore = true,
+            "--teardown" => teardown = true,
+            "--dry-run" => dry_run = true,
+            _ => return Err(USAGE.into()),
+        }
+    }
+    // The network first, and both even if one fails.
+    let network = if teardown { remove_network(dry_run) } else { Ok(()) };
+    if restore {
+        restore_laptop(dry_run)?;
+    }
+    network?;
+    if restore || teardown {
+        return Ok(());
+    }
+    if dry_run {
+        return Err(USAGE.into());
+    }
+    serve()
+}
+
+fn restore_laptop(dry_run: bool) -> Result<(), Box<dyn Error>> {
+    // Power first: a fan failure must not leave the processor limited.
+    let mut saved = power();
+    let limits = if dry_run {
+        if saved.has_saved_limits() {
+            println!("would restore the power limits");
+        }
+        Ok(false)
+    } else {
+        saved.restore_limits()
+    };
+    let actions = restore_fans(Path::new("/sys"), dry_run)?;
+    if actions.is_empty() {
+        println!("no hp fan control found");
+    }
+    for action in actions {
+        println!("{}{action}", if dry_run { "would " } else { "" });
+    }
+    if limits? {
+        println!("restored the power limits");
+    }
+    if !dry_run {
+        let _ = strikelabs_rootd::gpu::reset();
+    }
+    Ok(())
+}
+
+fn remove_network(dry_run: bool) -> Result<(), Box<dyn Error>> {
+    // Removing needs no user id: only listing apps does.
+    let mut saved = network(0);
+    if !saved.has_changes() {
+        println!("no network changes to remove");
+    } else if dry_run {
+        println!("would remove the network rules");
+    } else {
+        saved.teardown()?;
+        println!("removed the network rules");
+    }
+    Ok(())
+}
+
+fn network(uid: u32) -> Network {
+    Network::new("/sys".into(), "/proc".into(), RUN.into(), uid, Box::new(Programs))
+}
+
+fn power() -> Power {
+    Power::new("/sys".into(), RUN.into())
+}
+
+fn serve() -> Result<(), Box<dyn Error>> {
+    let text = fs::read_to_string(CONFIG).map_err(|e| format!("cannot read {CONFIG}: {e}"))?;
+    let config: Config = serde_json::from_str(&text).map_err(|e| format!("bad {CONFIG}: {e}"))?;
+    let listener = systemd_socket().ok_or("no socket from systemd; start strikelabs-rootd.socket")?;
+    eprintln!("strikelabs-rootd serving user {}", config.allowed_uid);
+    let controls = Arc::new(Controls::new(power()).with_network(network(config.allowed_uid)));
+    let followed = Arc::clone(&controls);
+    thread::spawn(move || loop {
+        thread::sleep(FOLLOW);
+        if let Some(mut network) = followed.network() {
+            network.tick();
+        }
+    });
+    let kept = Arc::clone(&controls);
+    thread::spawn(move || {
+        let mut failing = false;
+        loop {
+            thread::sleep(REASSERT);
+            let result = kept.power().reassert();
+            // Said once per failure, not every ten seconds.
+            if let (Err(e), false) = (&result, failing) {
+                eprintln!("could not keep the chosen setting: {e}");
+            }
+            failing = result.is_err();
+        }
+    });
+    for stream in listener.incoming() {
+        let stream = match stream {
+            Ok(stream) => stream,
+            Err(e) => {
+                eprintln!("accept failed: {e}");
+                continue;
+            }
+        };
+        let controls = Arc::clone(&controls);
+        thread::spawn(move || {
+            let served =
+                peer_uid(&stream).and_then(|peer| serve_client(&stream, peer, config.allowed_uid, &controls));
+            if let Err(e) = served {
+                eprintln!("client error: {e}");
+            }
+        });
+    }
+    Ok(())
+}
+
+/// The listening socket systemd passes as file descriptor 3.
+fn systemd_socket() -> Option<UnixListener> {
+    let pid: u32 = std::env::var("LISTEN_PID").ok()?.parse().ok()?;
+    let count: u32 = std::env::var("LISTEN_FDS").ok()?.parse().ok()?;
+    if pid != std::process::id() || count < 1 {
+        return None;
+    }
+    // SAFETY: systemd opened descriptor 3 for this process, and nothing else here owns it.
+    Some(unsafe { UnixListener::from_raw_fd(3) })
+}

@@ -1,0 +1,71 @@
+#!/bin/sh
+# Install the root service for the user who ran sudo. Build it first with ./install.
+# Run: sudo ./install-root        Undo: sudo ./uninstall-root
+set -eu
+umask 022
+cd "$(dirname "$0")"
+die() {
+	echo "install-root: $*" >&2
+	exit 1
+}
+number() { case $1 in '' | *[!0-9]*) return 1 ;; esac }
+
+dest=${DESTDIR:-}
+# Only a test folder may be filled without root, or from another binary.
+binary=target/release/strikelabs-rootd
+owner="-o root -g root"
+if [ -n "$dest" ]; then
+	binary=${ROOTD_BIN:-$binary}
+	owner=
+else
+	[ "$(id -u)" = 0 ] || die "run with sudo"
+fi
+number "${SUDO_UID:-}" && number "${SUDO_GID:-}" || die "run with sudo from your own account"
+[ "$SUDO_UID" != 0 ] || die "run with sudo from your own account, not as root"
+[ -f "$binary" ] && [ -x "$binary" ] || die "$binary is not built: run ./install first (without sudo)"
+
+lib="$dest/usr/local/lib/strikelabs"
+etc="$dest/etc/strikelabs"
+units="$dest/etc/systemd/system"
+rules="$dest/etc/udev/rules.d"
+# $owner is either empty or two options, so it is deliberately unquoted.
+install -d $owner -m755 "$lib" "$etc" "$units" "$rules"
+install $owner -m755 "$binary" "$lib/strikelabs-rootd"
+printf '{"allowed_uid": %s}\n' "$SUDO_UID" >"$etc/rootd.json"
+chmod 644 "$etc/rootd.json"
+install $owner -m644 packaging/strikelabs-rootd.service "$units/strikelabs-rootd.service"
+sed "s/@GROUP@/$SUDO_GID/" packaging/strikelabs-rootd.socket >"$units/strikelabs-rootd.socket"
+chmod 644 "$units/strikelabs-rootd.socket"
+install $owner -m644 packaging/70-strikelabs.rules "$rules/70-strikelabs.rules"
+
+# The project's earlier names. The old root service hands the laptop back before
+# its files go. The parked fan driver in /var/lib/victuslabs stays.
+old="$dest/usr/local/lib/victuslabs/victuslabs-rootd"
+if [ -x "$old" ]; then
+	if [ -z "$dest" ]; then
+		# The socket first, so nothing can start the service again.
+		systemctl disable -q --now victuslabs-rootd.socket ||
+			echo "install-root: could not disable the old socket" >&2
+		systemctl stop victuslabs-rootd.service ||
+			echo "install-root: could not stop the old service" >&2
+	fi
+	"$old" --restore --teardown ||
+		echo "install-root: restoring failed in the old service; reboot if the fans stay fixed" >&2
+fi
+rm -f "$old" "$dest/etc/victuslabs/rootd.json" "$units/victuslabs-rootd.service" \
+	"$units/victuslabs-rootd.socket" "$rules/70-victuslabs.rules" "$rules/70-localhub.rules"
+for dir in "$dest/usr/local/lib/victuslabs" "$dest/etc/victuslabs"; do
+	[ ! -d "$dir" ] || rmdir "$dir" || echo "install-root: $dir holds other files; left in place" >&2
+done
+
+if [ -z "$dest" ]; then
+	udevadm control --reload
+	udevadm trigger --subsystem-match=hidraw
+	systemctl daemon-reload
+	# A running service blocks restarting its socket, so stop it first, together with
+	# the socket so that nothing starts it again in between.
+	systemctl stop strikelabs-rootd.socket strikelabs-rootd.service
+	systemctl enable -q strikelabs-rootd.socket
+	systemctl restart strikelabs-rootd.socket
+fi
+echo "Root service installed for user $SUDO_UID. Check it with: strikelabs root-status"

@@ -1,0 +1,45 @@
+name: Bug Report
+description: Report a bug or unexpected behavior in Strike Labs
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! Please remove any personal serial numbers, MAC addresses, or usernames from logs before submitting.
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear description of the bug and what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open Strike Labs
+        2. Navigate to ...
+        3. Click ...
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: System & Hardware Environment
+      description: Distro, kernel version, desktop environment, laptop model, and connected peripherals.
+      placeholder: |
+        - Distro: e.g. Arch Linux / Fedora 41 / Ubuntu 24.04
+        - Kernel: `uname -r`
+        - Desktop: e.g. KDE Plasma 6 (Wayland) / GNOME
+        - Laptop: e.g. HP Victus 15
+        - Peripherals: e.g. Logitech G502 Hero, Soundcore Space Q45
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant Logs
+      description: Output from `journalctl --user -u strikelabsd -n 50` or `journalctl -u strikelabs-rootd -n 50` (redacting personal IDs).
+      render: shell

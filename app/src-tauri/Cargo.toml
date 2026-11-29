@@ -1,0 +1,19 @@
+[package]
+name = "strikelabs-app"
+description = "Tauri desktop frontend for Strike Labs"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+# Kept out of the root workspace: it needs the built frontend to compile.
+[workspace]
+
+[dependencies]
+gtk = "0.18"
+ksni = { version = "0.3", default-features = false, features = ["blocking", "async-io"] }
+strikelabs-common = { path = "../../crates/common" }
+tauri = { version = "2", features = [] }
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }

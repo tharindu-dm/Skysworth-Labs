@@ -1,0 +1,11 @@
+[package]
+name = "strikelabs-soundcore"
+description = "Soundcore Space Q45 (A3040) RFCOMM protocol framing and state parser"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }

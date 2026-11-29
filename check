@@ -1,0 +1,18 @@
+#!/bin/sh
+# Everything that must pass before a commit.
+set -e
+cd "$(dirname "$0")"
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -q -- -D warnings
+cargo test --workspace -q
+sh packaging/test-migrate.sh
+sh packaging/test-install-root.sh
+sh crates/rootd/tests/netns.sh
+sh packaging/test-icons.sh
+sh packaging/test-shortcut.sh
+sh driver/test-dkms.sh
+if [ -d app/node_modules ]; then
+  (cd app && pnpm run check && pnpm run test && pnpm run build)
+  (cd app/src-tauri && cargo fmt --check && cargo clippy -q -- -D warnings && cargo test -q)
+fi
+echo "all checks passed"

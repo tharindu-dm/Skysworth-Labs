@@ -1,0 +1,127 @@
+//! The window. All device access goes through strikelabsd.
+mod instance;
+mod tray;
+
+use gtk::prelude::GtkWindowExt;
+use instance::{Action, Claim, Request};
+use std::io::ErrorKind;
+use std::path::PathBuf;
+use std::sync::atomic::Ordering;
+use strikelabs_common::{call, Command, Response, State};
+use tauri::{AppHandle, Manager, WindowEvent};
+
+#[tauri::command(async)]
+fn daemon(command: Command) -> Result<Option<State>, String> {
+    match call(command) {
+        Ok(Response::Ok(state)) => Ok(Some(state)),
+        Ok(Response::Done) => Ok(None),
+        Ok(Response::Error(e)) => Err(e),
+        Ok(Response::Unavailable { reason }) => Err(reason),
+        // The window does not ask for this yet.
+        Ok(
+            Response::Root(_)
+            | Response::Performance(_)
+            | Response::Network(_)
+            | Response::Vitals(_)
+            | Response::Gear(_)
+            | Response::Headset(_)
+            | Response::Overclock(_)
+            | Response::Settings(_)
+            | Response::Storage(_),
+        ) => Err("unexpected reply".into()),
+        Err(e) => Err(unreachable_service(&e)),
+    }
+}
+
+/// The laptop pages: the reply as it is, or the reason there is none.
+#[tauri::command(async)]
+fn hub(command: Command) -> Result<Response, String> {
+    match call(command) {
+        Ok(Response::Error(reason) | Response::Unavailable { reason }) => Err(reason),
+        Ok(response) => Ok(response),
+        Err(e) => Err(unreachable_service(&e)),
+    }
+}
+
+fn unreachable_service(e: &std::io::Error) -> String {
+    if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) {
+        "The Strike Labs service is not running.".into()
+    } else {
+        format!("Could not talk to the Strike Labs service: {e}")
+    }
+}
+
+/// Shows or hides the window. Must run on the main thread.
+fn apply(app: &AppHandle, request: &Request) {
+    let Some(window) = app.get_webview_window("main") else { return };
+    let visible = window.is_visible().unwrap_or(false);
+    let focused = window.is_focused().unwrap_or(false);
+    let done = match instance::decide(request, visible, focused) {
+        Action::Hide => window.hide(),
+        Action::Show => {
+            let (Request::Show(token) | Request::Toggle(token)) = request;
+            if let (Some(token), Ok(gtk)) = (token, window.gtk_window()) {
+                gtk.set_startup_id(token);
+            }
+            window.show().and_then(|()| window.unminimize()).and_then(|()| window.set_focus())
+        }
+    };
+    if let Err(e) = done {
+        eprintln!("could not change the window: {e}");
+    }
+}
+
+fn later(app: &AppHandle, request: Request) {
+    let handle = app.clone();
+    if let Err(e) = app.run_on_main_thread(move || apply(&handle, &request)) {
+        eprintln!("could not reach the window: {e}");
+    }
+}
+
+fn main() {
+    let token = std::env::var("XDG_ACTIVATION_TOKEN").ok();
+    let request =
+        if std::env::args().any(|a| a == "--toggle") { Request::Toggle(token) } else { Request::Show(token) };
+    let socket = std::env::var_os("XDG_RUNTIME_DIR").map(|d| PathBuf::from(d).join("strikelabs-ui.sock"));
+    let listener = match socket.map(|path| instance::claim(&path, &request)) {
+        Some(Ok(Claim::Handed)) => return,
+        Some(Ok(Claim::Ours(listener))) => Some(listener),
+        // Without the socket the window still works, only not as the single one.
+        Some(Err(e)) => {
+            eprintln!("could not check for a running window: {e}");
+            None
+        }
+        None => None,
+    };
+
+    tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![daemon, hub])
+        .setup(move |app| {
+            if let Some(listener) = listener {
+                let handle = app.handle().clone();
+                instance::serve(listener, move |request| later(&handle, request));
+            }
+            let handle = app.handle().clone();
+            let shown = tray::start(move |event| match event {
+                tray::Event::Window(request) => later(&handle, request),
+                tray::Event::Quit => handle.exit(0),
+            });
+            if let Some(window) = app.get_webview_window("main") {
+                let hider = window.clone();
+                window.on_window_event(move |event| {
+                    // Close to the tray, but only while there is a tray to come back from.
+                    if let WindowEvent::CloseRequested { api, .. } = event {
+                        if shown.load(Ordering::Relaxed) {
+                            api.prevent_close();
+                            if let Err(e) = hider.hide() {
+                                eprintln!("could not hide the window: {e}");
+                            }
+                        }
+                    }
+                });
+            }
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("failed to start Strike Labs");
+}

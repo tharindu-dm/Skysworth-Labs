@@ -1,0 +1,1259 @@
+//! Device-agnostic external/internal drive management, folder mirroring, and scheduled backups.
+use crate::vitals::read_udisks_health;
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use std::ffi::CString;
+use std::fs::{self, File};
+use std::io;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Component, Path, PathBuf};
+use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
+use strikelabs_common::{
+    BackupJob, BackupSchedule, BackupSnapshot, MirrorJob, StorageDrive, StoragePartition, StorageView,
+};
+
+const SCHEMA: u32 = 1;
+const SNAPSHOT_ROOT: &str = "StrikeLabs-Backups";
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct SavedConfig {
+    schema: u32,
+    #[serde(default)]
+    mirrors: Vec<MirrorJob>,
+    #[serde(default)]
+    backups: Vec<BackupJob>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct SnapshotManifest {
+    job_id: String,
+    job_name: String,
+    source: String,
+    created_epoch: u64,
+    file_count: u64,
+    total_bytes: u64,
+}
+
+#[derive(Debug, Clone)]
+struct MountEntry {
+    dev: String,
+    mount_point: String,
+    fs_type: String,
+}
+
+pub struct StorageManager {
+    sys: PathBuf,
+    proc: PathBuf,
+    config_file: PathBuf,
+    mirrors: Vec<MirrorJob>,
+    backups: Vec<BackupJob>,
+}
+
+impl StorageManager {
+    pub fn new(sys: PathBuf, proc: PathBuf, config_file: PathBuf) -> Self {
+        let saved = load_config(&config_file);
+        Self { sys, proc, config_file, mirrors: saved.mirrors, backups: saved.backups }
+    }
+
+    pub fn read(&self) -> StorageView {
+        let drives = self.discover_drives();
+        let backups = self
+            .backups
+            .iter()
+            .map(|b| {
+                let mut job = b.clone();
+                job.snapshots = scan_snapshots(Path::new(&job.target), &job.id);
+                job
+            })
+            .collect();
+        StorageView { drives, mirrors: self.mirrors.clone(), backups }
+    }
+
+    pub fn mount_partition(&self, dev_path: &str) -> Result<StorageView, String> {
+        if !is_valid_block_path(dev_path) {
+            return Err("invalid block device path".into());
+        }
+        run_udisks(&["mount", "-b", dev_path, "--no-user-interaction"])?;
+        Ok(self.read())
+    }
+
+    pub fn eject_drive(&self, name: &str) -> Result<StorageView, String> {
+        if !is_valid_block_name(name) {
+            return Err("invalid drive name".into());
+        }
+        let drives = self.discover_drives();
+        let drive =
+            drives.iter().find(|d| d.name == name).ok_or_else(|| format!("drive {name} not found"))?;
+        for part in &drive.partitions {
+            if part.mount_point.is_some() {
+                run_udisks(&["unmount", "-b", &part.dev_path, "--no-user-interaction"])?;
+            }
+        }
+        if drive.external {
+            run_udisks(&["power-off", "-b", &drive.dev_path, "--no-user-interaction"])?;
+        }
+        Ok(self.read())
+    }
+
+    pub fn add_mirror(
+        &mut self,
+        name: String,
+        source: String,
+        target: String,
+        delete_extra: bool,
+        auto_sync: bool,
+        interval_mins: u32,
+    ) -> Result<StorageView, String> {
+        let src = expand_home(source.trim());
+        let dst = expand_home(target.trim());
+        if !src.is_dir() {
+            return Err(format!("source folder does not exist: {}", src.display()));
+        }
+        check_separate(&src, &dst)?;
+        if delete_extra {
+            check_prunable(&dst)?;
+        }
+        let id = next_id("mirror", &self.mirrors.iter().map(|m| m.id.as_str()).collect::<Vec<_>>());
+        let label = if name.trim().is_empty() {
+            src.file_name().and_then(|s| s.to_str()).unwrap_or("Mirror").to_string()
+        } else {
+            name.trim().to_string()
+        };
+        self.mirrors.push(MirrorJob {
+            id,
+            name: label,
+            source: src.to_string_lossy().into_owned(),
+            target: dst.to_string_lossy().into_owned(),
+            delete_extra,
+            auto_sync,
+            interval_mins: interval_mins.max(1),
+            last_run_epoch: None,
+            last_status: "Ready".into(),
+            files_copied: 0,
+            files_deleted: 0,
+        });
+        self.save()?;
+        Ok(self.read())
+    }
+
+    pub fn remove_mirror(&mut self, id: &str) -> Result<StorageView, String> {
+        self.mirrors.retain(|m| m.id != id);
+        self.save()?;
+        Ok(self.read())
+    }
+
+    pub fn run_mirror(&mut self, id: &str) -> Result<StorageView, String> {
+        let mounts = self.read_mounts();
+        let idx = self.mirrors.iter().position(|m| m.id == id).ok_or("mirror job not found")?;
+        let job = self.mirrors[idx].clone();
+        match execute_mirror(&job, &mounts) {
+            Ok((copied, deleted)) => {
+                let m = &mut self.mirrors[idx];
+                m.last_run_epoch = Some(now_epoch());
+                m.files_copied = copied;
+                m.files_deleted = deleted;
+                m.last_status = format!("Synced ({copied} copied, {deleted} removed)");
+                self.save()?;
+                Ok(self.read())
+            }
+            Err(e) => {
+                self.mirrors[idx].last_status = e.clone();
+                let _ = self.save();
+                Err(e)
+            }
+        }
+    }
+
+    pub fn add_backup(
+        &mut self,
+        name: String,
+        source: String,
+        target: String,
+        schedule: BackupSchedule,
+    ) -> Result<StorageView, String> {
+        let src = expand_home(source.trim());
+        let dst = expand_home(target.trim());
+        if !src.is_dir() {
+            return Err(format!("source folder does not exist: {}", src.display()));
+        }
+        check_separate(&src, &dst)?;
+        let id = next_id("backup", &self.backups.iter().map(|b| b.id.as_str()).collect::<Vec<_>>());
+        let label = if name.trim().is_empty() {
+            src.file_name().and_then(|s| s.to_str()).unwrap_or("Backup").to_string()
+        } else {
+            name.trim().to_string()
+        };
+        self.backups.push(BackupJob {
+            id,
+            name: label,
+            source: src.to_string_lossy().into_owned(),
+            target: dst.to_string_lossy().into_owned(),
+            schedule,
+            last_run_epoch: None,
+            last_status: "Ready".into(),
+            snapshots: Vec::new(),
+        });
+        self.save()?;
+        Ok(self.read())
+    }
+
+    pub fn remove_backup(&mut self, id: &str) -> Result<StorageView, String> {
+        self.backups.retain(|b| b.id != id);
+        self.save()?;
+        Ok(self.read())
+    }
+
+    pub fn run_backup(&mut self, id: &str) -> Result<StorageView, String> {
+        let mounts = self.read_mounts();
+        let idx = self.backups.iter().position(|b| b.id == id).ok_or("backup job not found")?;
+        let job = self.backups[idx].clone();
+        match execute_backup(&job, &mounts) {
+            Ok(snap) => {
+                let b = &mut self.backups[idx];
+                b.last_run_epoch = Some(snap.created_epoch);
+                b.last_status = format!("Backed up {} files", snap.file_count);
+                self.save()?;
+                Ok(self.read())
+            }
+            Err(e) => {
+                self.backups[idx].last_status = e.clone();
+                let _ = self.save();
+                Err(e)
+            }
+        }
+    }
+
+    pub fn restore_backup(
+        &self,
+        job_id: &str,
+        snapshot_id: &str,
+        destination: Option<&str>,
+        overwrite: bool,
+    ) -> Result<StorageView, String> {
+        let job = self.backups.iter().find(|b| b.id == job_id).ok_or("backup job not found")?;
+        let snap_dir = Path::new(&job.target).join(SNAPSHOT_ROOT).join(&job.id).join(snapshot_id);
+        let files_dir = snap_dir.join("files");
+        if !files_dir.is_dir() {
+            return Err("snapshot files directory is missing (is the drive connected?)".into());
+        }
+        let dest = destination
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(expand_home)
+            .unwrap_or_else(|| PathBuf::from(&job.source));
+        restore_tree(&files_dir, &dest, overwrite).map_err(|e| format!("restore failed: {e}"))?;
+        Ok(self.read())
+    }
+
+    /// Runs any auto-sync mirror jobs or scheduled backups whose interval has elapsed.
+    pub fn tick(&mut self) {
+        let now = now_epoch();
+        let mounts = self.read_mounts();
+        let mut changed = false;
+
+        for m in &mut self.mirrors {
+            if !m.auto_sync {
+                continue;
+            }
+            let due = match m.last_run_epoch {
+                None => true,
+                Some(prev) => now.saturating_sub(prev) >= u64::from(m.interval_mins) * 60,
+            };
+            if !due || ensure_target_mounted(Path::new(&m.target), &mounts).is_err() {
+                continue;
+            }
+            match execute_mirror(m, &mounts) {
+                Ok((copied, deleted)) => {
+                    m.last_run_epoch = Some(now);
+                    m.files_copied = copied;
+                    m.files_deleted = deleted;
+                    m.last_status = format!("Synced ({copied} copied, {deleted} removed)");
+                    changed = true;
+                }
+                // Retried on the next tick, so only a new reason is saved.
+                Err(e) if m.last_status != e => {
+                    m.last_status = e;
+                    changed = true;
+                }
+                Err(_) => {}
+            }
+        }
+
+        for b in &mut self.backups {
+            let interval_secs = match b.schedule {
+                BackupSchedule::Manual => continue,
+                BackupSchedule::Hourly => 3600,
+                BackupSchedule::Daily => 86_400,
+                BackupSchedule::Weekly => 604_800,
+            };
+            let due = match b.last_run_epoch {
+                None => true,
+                Some(prev) => now.saturating_sub(prev) >= interval_secs,
+            };
+            if !due || ensure_target_mounted(Path::new(&b.target), &mounts).is_err() {
+                continue;
+            }
+            match execute_backup(b, &mounts) {
+                Ok(snap) => {
+                    b.last_run_epoch = Some(snap.created_epoch);
+                    b.last_status = format!("Backed up {} files", snap.file_count);
+                    changed = true;
+                }
+                Err(e) if b.last_status != e => {
+                    b.last_status = e;
+                    changed = true;
+                }
+                Err(_) => {}
+            }
+        }
+
+        if changed {
+            let _ = self.save();
+        }
+    }
+
+    fn save(&self) -> Result<(), String> {
+        if self.config_file.as_os_str().is_empty() {
+            return Ok(());
+        }
+        save_config(&self.config_file, &self.mirrors, &self.backups)
+            .map_err(|e| format!("could not save storage config: {e}"))
+    }
+
+    fn read_mounts(&self) -> Vec<MountEntry> {
+        fs::read_to_string(self.proc.join("mounts")).map(|t| parse_proc_mounts(&t)).unwrap_or_default()
+    }
+
+    fn discover_drives(&self) -> Vec<StorageDrive> {
+        let Ok(entries) = fs::read_dir(self.sys.join("block")) else {
+            return Vec::new();
+        };
+        let mounts = self.read_mounts();
+        let mount_by_dev: HashMap<String, &MountEntry> = mounts.iter().map(|m| (m.dev.clone(), m)).collect();
+
+        let mut drives = Vec::new();
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !name.starts_with("sd") && !name.starts_with("nvme") && !name.starts_with("mmcblk") {
+                continue;
+            }
+            let path = entry.path();
+            let sectors: u64 =
+                fs::read_to_string(path.join("size")).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
+            if sectors == 0 {
+                continue;
+            }
+            let size_gb = (sectors * 512) / 1_000_000_000;
+            let model = read_trimmed(&path.join("device/model")).unwrap_or_else(|| name.clone());
+            let vendor = read_trimmed(&path.join("device/vendor")).unwrap_or_default();
+            let serial = read_trimmed(&path.join("device/serial"));
+            let removable = read_trimmed(&path.join("removable")).as_deref() == Some("1");
+            let kind = match read_trimmed(&path.join("queue/rotational")).as_deref() {
+                Some("1") => "HDD".to_string(),
+                _ => "SSD".to_string(),
+            };
+            let usb_id = find_usb_id(&path.join("device"));
+            let is_usb = usb_id.is_some()
+                || fs::canonicalize(path.join("device"))
+                    .ok()
+                    .is_some_and(|c| c.to_string_lossy().contains("/usb"));
+            let transport = if name.starts_with("nvme") {
+                "NVMe".to_string()
+            } else if is_usb {
+                "USB".to_string()
+            } else if name.starts_with("mmcblk") {
+                "MMC".to_string()
+            } else {
+                "SATA".to_string()
+            };
+            let external = removable || is_usb;
+            let smart = read_udisks_health(&name);
+            let temp_c = read_nvme_temp(&path).or(smart.temp_c);
+
+            let mut partitions = Vec::new();
+            if let Ok(children) = fs::read_dir(&path) {
+                for child in children.flatten() {
+                    let pname = child.file_name().to_string_lossy().into_owned();
+                    if !pname.starts_with(&name) {
+                        continue;
+                    }
+                    let cpath = child.path();
+                    if !cpath.join("partition").exists() {
+                        continue;
+                    }
+                    let dev_path = format!("/dev/{pname}");
+                    let m = mount_by_dev.get(&dev_path);
+                    let (total_bytes, used_bytes) =
+                        m.map(|entry| statvfs_usage(&entry.mount_point)).unwrap_or_else(|| {
+                            let psectors = fs::read_to_string(cpath.join("size"))
+                                .ok()
+                                .and_then(|s| s.trim().parse::<u64>().ok())
+                                .unwrap_or(0);
+                            (psectors * 512, 0)
+                        });
+                    partitions.push(StoragePartition {
+                        name: pname,
+                        dev_path,
+                        mount_point: m.map(|e| e.mount_point.clone()),
+                        fs_type: m.map(|e| e.fs_type.clone()),
+                        total_bytes,
+                        used_bytes,
+                    });
+                }
+            }
+            // Handle superfloppy (whole disk formatted without a partition table)
+            let whole_dev = format!("/dev/{name}");
+            if partitions.is_empty() {
+                if let Some(m) = mount_by_dev.get(&whole_dev) {
+                    let (total_bytes, used_bytes) = statvfs_usage(&m.mount_point);
+                    partitions.push(StoragePartition {
+                        name: name.clone(),
+                        dev_path: whole_dev.clone(),
+                        mount_point: Some(m.mount_point.clone()),
+                        fs_type: Some(m.fs_type.clone()),
+                        total_bytes,
+                        used_bytes,
+                    });
+                }
+            }
+            partitions.sort_by(|a, b| a.name.cmp(&b.name));
+
+            drives.push(StorageDrive {
+                name,
+                dev_path: whole_dev,
+                model,
+                vendor,
+                serial,
+                kind,
+                transport,
+                external,
+                usb_id,
+                size_gb,
+                temp_c,
+                health: smart.health,
+                power_cycles: smart.power_cycles,
+                power_on_hours: smart.power_on_hours,
+                partitions,
+            });
+        }
+        drives.sort_by(|a, b| b.external.cmp(&a.external).then_with(|| a.name.cmp(&b.name)));
+        drives
+    }
+}
+
+fn run_udisks(args: &[&str]) -> Result<(), String> {
+    let out = Command::new("timeout")
+        .arg("15")
+        .arg("udisksctl")
+        .args(args)
+        .output()
+        .map_err(|e| format!("could not run udisksctl: {e}"))?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        let msg = err.trim();
+        return Err(if msg.is_empty() { "udisksctl failed".into() } else { msg.to_string() });
+    }
+    Ok(())
+}
+
+fn is_valid_block_name(name: &str) -> bool {
+    !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+fn is_valid_block_path(path: &str) -> bool {
+    path.strip_prefix("/dev/").is_some_and(is_valid_block_name)
+}
+
+fn read_trimmed(path: &Path) -> Option<String> {
+    fs::read_to_string(path).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+fn read_nvme_temp(block_path: &Path) -> Option<u32> {
+    let entry = fs::read_dir(block_path.join("device/hwmon")).ok()?.flatten().next()?;
+    let raw: u32 = fs::read_to_string(entry.path().join("temp1_input")).ok()?.trim().parse().ok()?;
+    Some(raw / 1000)
+}
+
+fn find_usb_id(device_link: &Path) -> Option<String> {
+    let mut cur = fs::canonicalize(device_link).ok()?;
+    for _ in 0..8 {
+        let vid = read_trimmed(&cur.join("idVendor"));
+        let pid = read_trimmed(&cur.join("idProduct"));
+        if let (Some(v), Some(p)) = (vid, pid) {
+            return Some(format!("{}:{}", v.to_ascii_lowercase(), p.to_ascii_lowercase()));
+        }
+        if !cur.pop() {
+            break;
+        }
+    }
+    None
+}
+
+fn statvfs_usage(mount_point: &str) -> (u64, u64) {
+    let Ok(cpath) = CString::new(mount_point.as_bytes()) else {
+        return (0, 0);
+    };
+    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+    let rc = unsafe { libc::statvfs(cpath.as_ptr(), &mut stat) };
+    if rc != 0 {
+        return (0, 0);
+    }
+    let frsize = if stat.f_frsize > 0 { stat.f_frsize } else { stat.f_bsize };
+    let total = stat.f_blocks.saturating_mul(frsize);
+    let avail = stat.f_bavail.saturating_mul(frsize);
+    (total, total.saturating_sub(avail))
+}
+
+fn parse_proc_mounts(text: &str) -> Vec<MountEntry> {
+    text.lines()
+        .filter_map(|line| {
+            let mut parts = line.split_whitespace();
+            let dev = parts.next()?.to_string();
+            let mount_point = decode_mount_escapes(parts.next()?);
+            let fs_type = parts.next()?.to_string();
+            if dev.starts_with("/dev/") {
+                Some(MountEntry { dev, mount_point, fs_type })
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+fn decode_mount_escapes(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' && i + 3 < bytes.len() {
+            if let Ok(oct) = std::str::from_utf8(&bytes[i + 1..i + 4]) {
+                if let Ok(val) = u8::from_str_radix(oct, 8) {
+                    out.push(val);
+                    i += 4;
+                    continue;
+                }
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Guards against writing into an unmounted `/run/media/...`, `/media/...`, or `/mnt/...` path on the root disk.
+fn ensure_target_mounted(target: &Path, mounts: &[MountEntry]) -> Result<(), String> {
+    let s = target.to_string_lossy();
+    let is_removable_prefix =
+        s.starts_with("/run/media/") || s.starts_with("/media/") || s.starts_with("/mnt/");
+    if !is_removable_prefix {
+        return Ok(());
+    }
+    let mounted = mounts.iter().any(|m| {
+        let mp = Path::new(&m.mount_point);
+        mp != Path::new("/") && target.starts_with(mp)
+    });
+    if mounted {
+        Ok(())
+    } else {
+        Err("target drive is not mounted".into())
+    }
+}
+
+/// The path with symlinks and `..` resolved, as far as it exists.
+fn resolve(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        if part == Component::ParentDir {
+            out.pop();
+        } else {
+            out.push(part);
+        }
+        if let Ok(real) = fs::canonicalize(&out) {
+            out = real;
+        }
+    }
+    out
+}
+
+/// Whether `inner` is `outer` or lies below it. Folders are also compared by identity, which
+/// catches bind mounts and drives that ignore letter case.
+fn is_within(inner: &Path, outer: &Path) -> bool {
+    if inner.starts_with(outer) {
+        return true;
+    }
+    let identity = |p: &Path| fs::metadata(p).ok().map(|m| (m.dev(), m.ino()));
+    identity(outer).is_some_and(|id| inner.ancestors().any(|p| identity(p) == Some(id)))
+}
+
+fn check_separate(src: &Path, dst: &Path) -> Result<(), String> {
+    if !src.is_absolute() || !dst.is_absolute() {
+        return Err("source and target must be full paths".into());
+    }
+    let (src, dst) = (resolve(src), resolve(dst));
+    if is_within(&src, &dst) || is_within(&dst, &src) {
+        return Err("source and target must be separate folders, neither inside the other".into());
+    }
+    Ok(())
+}
+
+/// Refuses to remove extra files from a folder as wide as the home folder or the whole system.
+fn check_prunable(dst: &Path) -> Result<(), String> {
+    let dst = resolve(dst);
+    let home = std::env::var_os("HOME").map(|h| resolve(Path::new(&h)));
+    if dst.parent().is_none() || home.is_some_and(|h| is_within(&h, &dst)) {
+        return Err("removing extra files is not allowed in the home or system root folder".into());
+    }
+    Ok(())
+}
+
+fn expand_home(raw: &str) -> PathBuf {
+    if raw == "~" {
+        if let Some(home) = std::env::var_os("HOME") {
+            return PathBuf::from(home);
+        }
+    } else if let Some(rest) = raw.strip_prefix("~/") {
+        if let Some(home) = std::env::var_os("HOME") {
+            return PathBuf::from(home).join(rest);
+        }
+    }
+    PathBuf::from(raw)
+}
+
+fn now_epoch() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+fn next_id(prefix: &str, existing: &[&str]) -> String {
+    let base = now_epoch();
+    for offset in 0..1000u64 {
+        let candidate = format!("{prefix}-{}", base + offset);
+        if !existing.contains(&candidate.as_str()) {
+            return candidate;
+        }
+    }
+    format!("{prefix}-{base}")
+}
+
+fn execute_mirror(job: &MirrorJob, mounts: &[MountEntry]) -> Result<(u64, u64), String> {
+    let src = Path::new(&job.source);
+    let dst = Path::new(&job.target);
+    if !src.is_dir() {
+        return Err(format!("source folder is missing: {}", src.display()));
+    }
+    ensure_target_mounted(src, mounts).map_err(|_| "source drive is not mounted".to_string())?;
+    ensure_target_mounted(dst, mounts)?;
+    // Checked on every run: saved jobs and the folders behind their paths can change.
+    check_separate(src, dst)?;
+    if job.delete_extra {
+        check_prunable(dst)?;
+        let empty = |dir: &Path| fs::read_dir(dir).map(|mut entries| entries.next().is_none());
+        if empty(src).map_err(|e| format!("could not read source folder: {e}"))?
+            && !empty(dst).unwrap_or(true)
+        {
+            return Err("source folder is empty, so nothing was removed from the target".into());
+        }
+    }
+    fs::create_dir_all(dst).map_err(|e| format!("could not create target folder: {e}"))?;
+
+    let mut seen = HashSet::new();
+    let mut copied = 0u64;
+    mirror_copy_dir(src, src, dst, &mut seen, &mut copied).map_err(|e| format!("mirror failed: {e}"))?;
+
+    let mut deleted = 0u64;
+    if job.delete_extra {
+        prune_extra(dst, dst, &seen, &mut deleted).map_err(|e| format!("mirror cleanup failed: {e}"))?;
+    }
+    Ok((copied, deleted))
+}
+
+fn mirror_copy_dir(
+    root: &Path,
+    dir: &Path,
+    dst_root: &Path,
+    seen: &mut HashSet<PathBuf>,
+    copied: &mut u64,
+) -> io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let ftype = entry.file_type()?;
+        if ftype.is_symlink() {
+            continue;
+        }
+        let path = entry.path();
+        let rel = path.strip_prefix(root).unwrap_or(&path).to_path_buf();
+        let target = dst_root.join(&rel);
+        seen.insert(rel);
+
+        if ftype.is_dir() {
+            fs::create_dir_all(&target)?;
+            mirror_copy_dir(root, &path, dst_root, seen, copied)?;
+        } else if ftype.is_file() {
+            let s_meta = entry.metadata()?;
+            let needs_copy = match fs::metadata(&target) {
+                Ok(d_meta) if d_meta.len() == s_meta.len() => {
+                    let sm = s_meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok());
+                    let dm = d_meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok());
+                    match (sm, dm) {
+                        // 2-second mtime window for exFAT / FAT32 timestamp granularity.
+                        (Some(st), Some(dt)) => st.as_secs().abs_diff(dt.as_secs()) > 2,
+                        _ => true,
+                    }
+                }
+                _ => true,
+            };
+            if needs_copy {
+                copy_file_atomic(&path, &target)?;
+                *copied += 1;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Removes what the source no longer has. Backup snapshots stay wherever they are, so a
+/// folder is only removed once nothing is left in it.
+fn prune_extra(root: &Path, dir: &Path, seen: &HashSet<PathBuf>, deleted: &mut u64) -> io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        let rel = path.strip_prefix(root).unwrap_or(&path).to_path_buf();
+        let extra = !seen.contains(&rel);
+        if extra && entry.file_name() == SNAPSHOT_ROOT {
+            continue;
+        }
+        if entry.file_type()?.is_dir() {
+            prune_extra(root, &path, seen, deleted)?;
+            if extra {
+                match fs::remove_dir(&path) {
+                    Ok(()) => *deleted += 1,
+                    Err(e) if e.kind() == io::ErrorKind::DirectoryNotEmpty => {}
+                    Err(e) => return Err(e),
+                }
+            }
+        } else if extra {
+            fs::remove_file(&path)?;
+            *deleted += 1;
+        }
+    }
+    Ok(())
+}
+
+fn execute_backup(job: &BackupJob, mounts: &[MountEntry]) -> Result<BackupSnapshot, String> {
+    let src = Path::new(&job.source);
+    let target_root = Path::new(&job.target);
+    if !src.is_dir() {
+        return Err(format!("source folder is missing: {}", src.display()));
+    }
+    ensure_target_mounted(target_root, mounts)?;
+    check_separate(src, target_root)?;
+
+    let created_epoch = now_epoch();
+    let job_dir = target_root.join(SNAPSHOT_ROOT).join(&job.id);
+    let (snap_id, snap_dir) = new_snapshot_dir(&job_dir, created_epoch)
+        .map_err(|e| format!("could not create snapshot dir: {e}"))?;
+    let written = write_snapshot(job, src, &snap_dir, created_epoch);
+    if written.is_err() {
+        // Only the folder made above; without a manifest it would never be listed.
+        let _ = fs::remove_dir_all(&snap_dir);
+    }
+    let (file_count, total_bytes) = written?;
+
+    Ok(BackupSnapshot {
+        id: snap_id,
+        created_epoch,
+        file_count,
+        total_bytes,
+        path: snap_dir.to_string_lossy().into_owned(),
+    })
+}
+
+/// Makes a folder that did not exist before, named after the time.
+fn new_snapshot_dir(job_dir: &Path, epoch: u64) -> io::Result<(String, PathBuf)> {
+    fs::create_dir_all(job_dir)?;
+    let mut id = epoch.to_string();
+    for n in 2.. {
+        let dir = job_dir.join(&id);
+        match fs::create_dir(&dir) {
+            Ok(()) => return Ok((id, dir)),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => id = format!("{epoch}-{n}"),
+            Err(e) => return Err(e),
+        }
+    }
+    unreachable!("the range of suffixes does not end")
+}
+
+fn write_snapshot(
+    job: &BackupJob,
+    src: &Path,
+    snap_dir: &Path,
+    created_epoch: u64,
+) -> Result<(u64, u64), String> {
+    let files_dir = snap_dir.join("files");
+    let mut file_count = 0u64;
+    let mut total_bytes = 0u64;
+    backup_tree(src, &files_dir, &mut file_count, &mut total_bytes)
+        .map_err(|e| format!("backup failed: {e}"))?;
+
+    let manifest = SnapshotManifest {
+        job_id: job.id.clone(),
+        job_name: job.name.clone(),
+        source: job.source.clone(),
+        created_epoch,
+        file_count,
+        total_bytes,
+    };
+    let manifest_bytes =
+        serde_json::to_vec_pretty(&manifest).map_err(|e| format!("manifest encode error: {e}"))?;
+    fs::write(snap_dir.join("manifest.json"), manifest_bytes)
+        .map_err(|e| format!("could not write snapshot manifest: {e}"))?;
+    Ok((file_count, total_bytes))
+}
+
+fn backup_tree(src: &Path, dst: &Path, count: &mut u64, bytes: &mut u64) -> io::Result<()> {
+    fs::create_dir_all(dst)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let ftype = entry.file_type()?;
+        if ftype.is_symlink() {
+            continue;
+        }
+        let path = entry.path();
+        let target = dst.join(entry.file_name());
+        if ftype.is_dir() {
+            backup_tree(&path, &target, count, bytes)?;
+        } else if ftype.is_file() {
+            let copied = copy_file_atomic(&path, &target)?;
+            *count += 1;
+            *bytes += copied;
+        }
+    }
+    Ok(())
+}
+
+fn restore_tree(src: &Path, dst: &Path, overwrite: bool) -> io::Result<()> {
+    fs::create_dir_all(dst)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let ftype = entry.file_type()?;
+        let path = entry.path();
+        let target = dst.join(entry.file_name());
+        if ftype.is_dir() {
+            restore_tree(&path, &target, overwrite)?;
+        } else if ftype.is_file() && (overwrite || !target.exists()) {
+            copy_file_atomic(&path, &target)?;
+        }
+    }
+    Ok(())
+}
+
+fn scan_snapshots(target_root: &Path, job_id: &str) -> Vec<BackupSnapshot> {
+    let dir = target_root.join(SNAPSHOT_ROOT).join(job_id);
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut snaps = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let Ok(bytes) = fs::read(path.join("manifest.json")) else {
+            continue;
+        };
+        let Ok(m) = serde_json::from_slice::<SnapshotManifest>(&bytes) else {
+            continue;
+        };
+        let id = entry.file_name().to_string_lossy().into_owned();
+        snaps.push(BackupSnapshot {
+            id,
+            created_epoch: m.created_epoch,
+            file_count: m.file_count,
+            total_bytes: m.total_bytes,
+            path: path.to_string_lossy().into_owned(),
+        });
+    }
+    snaps.sort_by_key(|b| std::cmp::Reverse(b.created_epoch));
+    snaps
+}
+
+/// Copies through a temporary file and keeps the modification time, which is how a later
+/// run knows the file is unchanged.
+fn copy_file_atomic(src: &Path, dst: &Path) -> io::Result<u64> {
+    if let Some(parent) = dst.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mut name = dst.as_os_str().to_owned();
+    name.push(".strikelabs-tmp");
+    let tmp = PathBuf::from(name);
+    let copy = || -> io::Result<u64> {
+        let modified = fs::metadata(src)?.modified()?;
+        let bytes = fs::copy(src, &tmp)?;
+        let file = File::open(&tmp)?;
+        // Some network file systems refuse this; the copy is still good.
+        let _ = file.set_modified(modified);
+        file.sync_all()?;
+        fs::rename(&tmp, dst)?;
+        Ok(bytes)
+    };
+    copy().inspect_err(|_| {
+        let _ = fs::remove_file(&tmp);
+    })
+}
+
+fn load_config(path: &Path) -> SavedConfig {
+    let read = fs::read_to_string(path);
+    if matches!(&read, Err(e) if e.kind() == io::ErrorKind::NotFound) {
+        return SavedConfig::default();
+    }
+    let saved = read.ok().and_then(|text| serde_json::from_str::<SavedConfig>(&text).ok());
+    if let Some(saved) = saved.filter(|s| s.schema == SCHEMA) {
+        return saved;
+    }
+    // The next save would replace it, so move it out of the way first.
+    let mut name = path.as_os_str().to_owned();
+    name.push(format!(".bad-{}", now_epoch()));
+    match fs::rename(path, &name) {
+        Ok(()) => eprintln!("storage jobs could not be read; the file is now {}", name.to_string_lossy()),
+        Err(e) => eprintln!("storage jobs could not be read or set aside: {e}"),
+    }
+    SavedConfig::default()
+}
+
+fn save_config(path: &Path, mirrors: &[MirrorJob], backups: &[BackupJob]) -> io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension("tmp");
+    let data = SavedConfig { schema: SCHEMA, mirrors: mirrors.to_vec(), backups: backups.to_vec() };
+    let mut file = File::create(&tmp)?;
+    io::Write::write_all(&mut file, &serde_json::to_vec_pretty(&data)?)?;
+    file.sync_all()?;
+    fs::rename(tmp, path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("sl-storage-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn decodes_mount_spaces_and_protects_unmounted_media_paths() {
+        let mounts = parse_proc_mounts("/dev/sda1 /run/media/user/External\\040Drive exfat rw 0 0\n");
+        assert_eq!(mounts.len(), 1);
+        assert_eq!(mounts[0].mount_point, "/run/media/user/External Drive");
+        assert!(ensure_target_mounted(Path::new("/run/media/user/External Drive/Mirror"), &mounts).is_ok());
+        assert!(ensure_target_mounted(Path::new("/run/media/user/OtherDrive/Mirror"), &mounts).is_err());
+    }
+
+    #[test]
+    fn mirrors_incrementally_and_prunes_when_enabled() {
+        let root = tmp_dir("mirror");
+        let src = root.join("src");
+        let dst = root.join("dst");
+        fs::create_dir_all(src.join("sub")).unwrap();
+        fs::write(src.join("a.txt"), "hello").unwrap();
+        fs::write(src.join("sub/b.txt"), "world").unwrap();
+
+        let mut mgr = StorageManager::new(root.join("sys"), root.join("proc"), root.join("storage.json"));
+        let view = mgr
+            .add_mirror(
+                "Docs".into(),
+                src.to_string_lossy().into(),
+                dst.to_string_lossy().into(),
+                true,
+                false,
+                15,
+            )
+            .unwrap();
+        let id = view.mirrors[0].id.clone();
+
+        let after_first = mgr.run_mirror(&id).unwrap();
+        assert_eq!(after_first.mirrors[0].files_copied, 2);
+        assert_eq!(fs::read_to_string(dst.join("sub/b.txt")).unwrap(), "world");
+
+        // Second run with no changes copies 0 files.
+        let after_second = mgr.run_mirror(&id).unwrap();
+        assert_eq!(after_second.mirrors[0].files_copied, 0);
+
+        // Remove source file and verify delete_extra prunes it on mirror.
+        fs::remove_file(src.join("a.txt")).unwrap();
+        let after_prune = mgr.run_mirror(&id).unwrap();
+        assert_eq!(after_prune.mirrors[0].files_deleted, 1);
+        assert!(!dst.join("a.txt").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn creates_and_restores_backup_snapshots() {
+        let root = tmp_dir("backup");
+        let src = root.join("docs");
+        let target = root.join("drive");
+        let restore_dest = root.join("restored");
+        fs::create_dir_all(&src).unwrap();
+        fs::create_dir_all(&target).unwrap();
+        fs::write(src.join("notes.txt"), "important").unwrap();
+
+        let mut mgr = StorageManager::new(root.join("sys"), root.join("proc"), root.join("storage.json"));
+        let view = mgr
+            .add_backup(
+                "Notes".into(),
+                src.to_string_lossy().into(),
+                target.to_string_lossy().into(),
+                BackupSchedule::Daily,
+            )
+            .unwrap();
+        let job_id = view.backups[0].id.clone();
+        let ran = mgr.run_backup(&job_id).unwrap();
+        assert_eq!(ran.backups[0].snapshots.len(), 1);
+        let snap_id = ran.backups[0].snapshots[0].id.clone();
+
+        mgr.restore_backup(&job_id, &snap_id, Some(restore_dest.to_str().unwrap()), true).unwrap();
+        assert_eq!(fs::read_to_string(restore_dest.join("notes.txt")).unwrap(), "important");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    fn manager(root: &Path) -> StorageManager {
+        StorageManager::new(root.join("sys"), root.join("proc"), root.join("storage.json"))
+    }
+
+    fn text(path: &Path) -> String {
+        path.to_string_lossy().into_owned()
+    }
+
+    fn add_pruning_mirror(mgr: &mut StorageManager, src: &Path, dst: &Path) -> Result<StorageView, String> {
+        mgr.add_mirror("m".into(), text(src), text(dst), true, false, 15)
+    }
+
+    fn mirror_job(src: &Path, dst: &Path) -> MirrorJob {
+        MirrorJob {
+            id: "mirror-1".into(),
+            name: "m".into(),
+            source: text(src),
+            target: text(dst),
+            delete_extra: true,
+            auto_sync: true,
+            interval_mins: 1,
+            last_run_epoch: None,
+            last_status: "Ready".into(),
+            files_copied: 0,
+            files_deleted: 0,
+        }
+    }
+
+    fn age(path: &Path) -> SystemTime {
+        let old = SystemTime::now() - std::time::Duration::from_secs(86_400);
+        File::options().write(true).open(path).unwrap().set_modified(old).unwrap();
+        old
+    }
+
+    fn secs(time: SystemTime) -> u64 {
+        time.duration_since(UNIX_EPOCH).unwrap().as_secs()
+    }
+
+    #[test]
+    fn refuses_folders_that_contain_each_other() {
+        let root = tmp_dir("nested");
+        let outer = root.join("outer");
+        let inner = outer.join("inner");
+        fs::create_dir_all(&inner).unwrap();
+        std::os::unix::fs::symlink(&outer, root.join("alias")).unwrap();
+        let mut mgr = manager(&root);
+
+        for (src, dst) in [
+            (inner.clone(), outer.clone()),
+            (outer.clone(), inner.clone()),
+            (outer.clone(), outer.join("not-yet-there")),
+            (outer.clone(), root.join("alias/inner")),
+            (outer.clone(), root.join("elsewhere/../outer/x")),
+        ] {
+            assert!(add_pruning_mirror(&mut mgr, &src, &dst).is_err(), "mirror {src:?} -> {dst:?}");
+            let backup = mgr.add_backup("b".into(), text(&src), text(&dst), BackupSchedule::Manual);
+            assert!(backup.is_err(), "backup {src:?} -> {dst:?}");
+        }
+        // A shared name prefix is not containment.
+        assert!(add_pruning_mirror(&mut mgr, &outer, &root.join("outer-copy")).is_ok());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn running_a_saved_nested_job_removes_nothing() {
+        let root = tmp_dir("saved-nested");
+        let dst = root.join("documents");
+        let src = dst.join("work");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(src.join("plan.txt"), "plan").unwrap();
+        fs::write(dst.join("keep.txt"), "keep").unwrap();
+
+        assert!(execute_mirror(&mirror_job(&src, &dst), &[]).is_err());
+        assert!(dst.join("keep.txt").exists());
+        assert!(src.join("plan.txt").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_empty_source_does_not_wipe_the_mirror() {
+        let root = tmp_dir("empty-source");
+        let (src, dst) = (root.join("src"), root.join("dst"));
+        fs::create_dir_all(&src).unwrap();
+        fs::create_dir_all(&dst).unwrap();
+        fs::write(dst.join("only-copy.txt"), "data").unwrap();
+
+        assert!(execute_mirror(&mirror_job(&src, &dst), &[]).is_err());
+        assert!(dst.join("only-copy.txt").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn refuses_to_remove_files_from_the_root_or_home_folder() {
+        let root = tmp_dir("wide-target");
+        let src = root.join("src");
+        fs::create_dir_all(&src).unwrap();
+        let mut mgr = manager(&root);
+        // Only ever added here, never run.
+        assert!(add_pruning_mirror(&mut mgr, &src, Path::new("/")).is_err());
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+        assert!(add_pruning_mirror(&mut mgr, &src, &home).is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pruning_keeps_backup_snapshots_on_the_same_drive() {
+        let root = tmp_dir("keep-snapshots");
+        let (src, dst) = (root.join("src"), root.join("drive"));
+        fs::create_dir_all(&src).unwrap();
+        fs::write(src.join("a.txt"), "a").unwrap();
+        fs::create_dir_all(dst.join(SNAPSHOT_ROOT).join("backup-1")).unwrap();
+        fs::write(dst.join(SNAPSHOT_ROOT).join("backup-1/saved"), "saved").unwrap();
+
+        execute_mirror(&mirror_job(&src, &dst), &[]).unwrap();
+        assert!(dst.join(SNAPSHOT_ROOT).join("backup-1/saved").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pruning_keeps_backup_snapshots_in_a_subfolder() {
+        let root = tmp_dir("keep-deep-snapshots");
+        let (src, dst) = (root.join("src"), root.join("drive"));
+        fs::create_dir_all(&src).unwrap();
+        fs::write(src.join("a.txt"), "a").unwrap();
+        let saved = dst.join("pc").join(SNAPSHOT_ROOT).join("backup-1/saved");
+        fs::create_dir_all(saved.parent().unwrap()).unwrap();
+        fs::write(&saved, "saved").unwrap();
+        fs::write(dst.join("pc/stale.txt"), "stale").unwrap();
+
+        execute_mirror(&mirror_job(&src, &dst), &[]).unwrap();
+        assert!(saved.exists());
+        assert!(!dst.join("pc/stale.txt").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_unchanged_old_file_is_copied_once() {
+        let root = tmp_dir("old-file");
+        let (src, dst) = (root.join("src"), root.join("dst"));
+        fs::create_dir_all(&src).unwrap();
+        fs::write(src.join("photo.jpg"), "pixels").unwrap();
+        let old = age(&src.join("photo.jpg"));
+        let job = mirror_job(&src, &dst);
+
+        assert_eq!(execute_mirror(&job, &[]).unwrap(), (1, 0));
+        assert_eq!(execute_mirror(&job, &[]).unwrap(), (0, 0));
+        let copied = fs::metadata(dst.join("photo.jpg")).unwrap().modified().unwrap();
+        assert_eq!(secs(copied), secs(old));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn restore_keeps_the_original_modification_time() {
+        let root = tmp_dir("mtime");
+        let (src, drive, restored) = (root.join("src"), root.join("drive"), root.join("restored"));
+        fs::create_dir_all(&src).unwrap();
+        fs::create_dir_all(&drive).unwrap();
+        fs::write(src.join("notes.txt"), "notes").unwrap();
+        let old = age(&src.join("notes.txt"));
+        let mut mgr = manager(&root);
+        let view = mgr.add_backup("n".into(), text(&src), text(&drive), BackupSchedule::Manual).unwrap();
+        let job = view.backups[0].id.clone();
+        let snap = mgr.run_backup(&job).unwrap().backups[0].snapshots[0].id.clone();
+
+        mgr.restore_backup(&job, &snap, Some(&text(&restored)), true).unwrap();
+        let time = fs::metadata(restored.join("notes.txt")).unwrap().modified().unwrap();
+        assert_eq!(secs(time), secs(old));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn two_snapshots_in_one_second_stay_separate() {
+        let root = tmp_dir("same-second");
+        let (src, drive) = (root.join("src"), root.join("drive"));
+        fs::create_dir_all(&src).unwrap();
+        fs::create_dir_all(&drive).unwrap();
+        fs::write(src.join("a.txt"), "a").unwrap();
+        let mut mgr = manager(&root);
+        let view = mgr.add_backup("n".into(), text(&src), text(&drive), BackupSchedule::Manual).unwrap();
+        let job = view.backups[0].id.clone();
+
+        mgr.run_backup(&job).unwrap();
+        let after = mgr.run_backup(&job).unwrap();
+        assert_eq!(after.backups[0].snapshots.len(), 2);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_failed_backup_leaves_no_partial_snapshot() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tmp_dir("partial");
+        let (src, drive) = (root.join("src"), root.join("drive"));
+        fs::create_dir_all(&src).unwrap();
+        fs::create_dir_all(&drive).unwrap();
+        fs::write(src.join("locked"), "x").unwrap();
+        fs::set_permissions(src.join("locked"), fs::Permissions::from_mode(0o000)).unwrap();
+        if File::open(src.join("locked")).is_ok() {
+            return; // Running as root, so nothing can be made unreadable.
+        }
+        let mut mgr = manager(&root);
+        let view = mgr.add_backup("n".into(), text(&src), text(&drive), BackupSchedule::Manual).unwrap();
+        let job = view.backups[0].id.clone();
+
+        assert!(mgr.run_backup(&job).is_err());
+        let left = fs::read_dir(drive.join(SNAPSHOT_ROOT).join(&job)).unwrap().count();
+        assert_eq!(left, 0);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_damaged_config_is_set_aside_not_overwritten() {
+        let root = tmp_dir("damaged");
+        fs::write(root.join("storage.json"), "{ half a fi").unwrap();
+        fs::create_dir_all(root.join("src")).unwrap();
+        let mut mgr = manager(&root);
+        add_pruning_mirror(&mut mgr, &root.join("src"), &root.join("dst")).unwrap();
+
+        let kept = fs::read_dir(&root).unwrap().flatten().any(|e| {
+            e.file_name().to_string_lossy().starts_with("storage.json.bad")
+                && fs::read_to_string(e.path()).unwrap() == "{ half a fi"
+        });
+        assert!(kept);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_failed_automatic_sync_is_shown_on_the_job() {
+        let root = tmp_dir("auto-fail");
+        fs::create_dir_all(root.join("src")).unwrap();
+        let mut mgr = manager(&root);
+        mgr.mirrors.push(mirror_job(&root.join("src"), &root.join("src/inside")));
+
+        mgr.tick();
+        assert_ne!(mgr.mirrors[0].last_status, "Ready");
+        assert!(!mgr.mirrors[0].last_status.starts_with("Synced"));
+        let _ = fs::remove_dir_all(&root);
+    }
+}

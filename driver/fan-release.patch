@@ -1,0 +1,79 @@
+SPDX-License-Identifier: GPL-2.0-or-later
+Changes hp-wmi.c of driver 0.0.2. See README.md in this folder.
+
+--- a/hp-wmi.c
++++ b/hp-wmi.c
+@@ -1045,6 +1045,43 @@ static DEVICE_ATTR_RO(dock);
+ static DEVICE_ATTR_RO(tablet);
+ static DEVICE_ATTR_RW(postcode);
+ 
++/*
++ * VictusLabs: set both fan speeds with one firmware call, as "<rpm1> <rpm2>".
++ * "0 0" hands the fans back to the firmware. hwmon's fanN_target can only set
++ * one fan, resending the other's measured speed, and cannot send "0 0".
++ */
++static ssize_t victuslabs_fan_targets_store(struct device *dev,
++					    struct device_attribute *attr,
++					    const char *buf, size_t count)
++{
++	unsigned long long rpm1, rpm2;
++	u8 speeds[2];
++	char extra;
++	int ret;
++
++	if (sscanf(buf, "%llu %llu %c", &rpm1, &rpm2, &extra) != 2)
++		return -EINVAL;
++	if (rpm1 > 25500 || rpm2 > 25500)
++		return -EINVAL;
++	if (!hp_fan_control.have_manual_control)
++		return -ENODEV;
++
++	/* The firmware expects hundreds of RPM. */
++	speeds[0] = (unsigned int)rpm1 / 100;
++	speeds[1] = (unsigned int)rpm2 / 100;
++	if (is_victus_s_thermal_profile())
++		hp_wmi_get_fan_count_userdefine_trigger();
++	ret = hp_wmi_perform_query(HPWMI_FAN_SPEED_SET_QUERY, HPWMI_GM,
++				   &speeds, sizeof(speeds), 0);
++	if (ret)
++		return -EIO;
++
++	hp_fan_control.mode = speeds[0] || speeds[1] ? HP_FAN_MODE_MANUAL :
++						       HP_FAN_MODE_AUTOMATIC;
++	return count;
++}
++static DEVICE_ATTR_WO(victuslabs_fan_targets);
++
+ static struct attribute *hp_wmi_attrs[] = {
+ 	&dev_attr_display.attr,
+ 	&dev_attr_hddtemp.attr,
+@@ -1052,6 +1089,7 @@ static struct attribute *hp_wmi_attrs[]
+ 	&dev_attr_dock.attr,
+ 	&dev_attr_tablet.attr,
+ 	&dev_attr_postcode.attr,
++	&dev_attr_victuslabs_fan_targets.attr,
+ 	NULL,
+ };
+ ATTRIBUTE_GROUPS(hp_wmi);
+@@ -2846,11 +2884,17 @@ static int hp_wmi_hwmon_write(struct dev
+ 			return 0;
+ 		case 2:
+ 			hp_fan_control.mode = HP_FAN_MODE_AUTOMATIC;
+-			if (is_victus_s_thermal_profile()) {
++			if (is_victus_s_thermal_profile())
+ 				hp_wmi_get_fan_count_userdefine_trigger();
+-				return hp_wmi_fan_speed_max_reset();
+-			} else
+-				return hp_wmi_fan_speed_max_set(0);
++			/* A manual speed stays until it is reset to automatic. */
++			if (is_victus_s_thermal_profile() ||
++			    hp_fan_control.have_manual_control) {
++				int ret = hp_wmi_fan_speed_max_reset();
++
++				/* A firmware refusal must not look like success. */
++				return ret > 0 ? -EIO : ret;
++			}
++			return hp_wmi_fan_speed_max_set(0);
+ 		default:
+ 			return -EINVAL;
+ 		}

@@ -1,0 +1,26 @@
+name: Feature or Hardware Support Request
+description: Suggest an improvement or request support for additional hardware
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: Describe the feature or hardware you would like Strike Labs to support.
+    validations:
+      required: true
+  - type: textarea
+    id: hardware
+    attributes:
+      label: Hardware Details (if applicable)
+      description: Device name, USB VID:PID (`lsusb`), Bluetooth model, or `hwmon` / `sysfs` paths.
+      placeholder: |
+        - Device: e.g. Logitech G Pro X Superlight
+        - USB ID: e.g. 046d:c094
+        - Output of `strikelabs info` (redacting unit_id)
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional Context
+      description: Any relevant protocol notes, behavior on other tools, or UI ideas.

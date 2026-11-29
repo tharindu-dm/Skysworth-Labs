@@ -1,0 +1,84 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: Rust, Frontend, Tauri & Packaging Checks
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            pkg-config \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libudev-dev \
+            libdbus-1-dev \
+            libssl-dev \
+            imagemagick
+
+      - name: Setup Rust toolchain
+        run: rustup toolchain install # version and components from rust-toolchain.toml
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 12
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
+
+      - name: Install frontend dependencies
+        run: pnpm --dir app install --frozen-lockfile
+
+      - name: Check Rust workspace formatting
+        run: cargo fmt --all --check
+
+      - name: Lint Rust workspace
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run Rust workspace tests
+        run: cargo test --workspace
+
+      - name: Check, test, and build frontend
+        run: |
+          pnpm --dir app run check
+          pnpm --dir app run test
+          pnpm --dir app run build
+
+      - name: Check, lint, and test Tauri crate
+        run: |
+          cargo fmt --manifest-path app/src-tauri/Cargo.toml --check
+          cargo clippy --manifest-path app/src-tauri/Cargo.toml -- -D warnings
+          cargo test --manifest-path app/src-tauri/Cargo.toml
+
+      - name: Run packaging and driver tests
+        run: |
+          sh packaging/test-migrate.sh
+          sh packaging/test-install-root.sh
+          sh packaging/test-icons.sh
+          sh packaging/test-shortcut.sh
+          sh driver/test-dkms.sh
+          sh crates/rootd/tests/netns.sh

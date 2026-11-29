@@ -1,0 +1,13 @@
+[package]
+name = "strikelabs-common"
+description = "Shared IPC protocol and message types for Strike Labs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+strikelabs-hidpp = { path = "../hidpp" }
+strikelabs-soundcore = { path = "../soundcore" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

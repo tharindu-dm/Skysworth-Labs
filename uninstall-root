@@ -1,0 +1,29 @@
+#!/bin/sh
+# Remove what sudo ./install-root added, after handing everything back.
+set -u
+dest=${DESTDIR:-}
+if [ -z "$dest" ] && [ "$(id -u)" != 0 ]; then
+	echo "uninstall-root: run with sudo" >&2
+	exit 1
+fi
+binary="$dest/usr/local/lib/strikelabs/strikelabs-rootd"
+# Stopped first, the socket before the service, so nothing changes the laptop again
+# while it is being handed back.
+if [ -z "$dest" ]; then
+	systemctl disable -q --now strikelabs-rootd.socket 2>/dev/null
+	systemctl stop strikelabs-rootd.service 2>/dev/null
+fi
+if [ -x "$binary" ]; then
+	"$binary" --restore --teardown ||
+		echo "uninstall-root: restoring failed; reboot if the fans or network stay changed" >&2
+fi
+rm -f "$binary" "$dest/etc/strikelabs/rootd.json" \
+	"$dest/etc/systemd/system/strikelabs-rootd.service" \
+	"$dest/etc/systemd/system/strikelabs-rootd.socket" \
+	"$dest/etc/udev/rules.d/70-strikelabs.rules"
+rmdir "$dest/usr/local/lib/strikelabs" "$dest/etc/strikelabs" 2>/dev/null
+if [ -z "$dest" ]; then
+	systemctl daemon-reload
+	udevadm control --reload
+fi
+echo "Removed the Strike Labs root service."

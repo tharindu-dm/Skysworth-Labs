@@ -1,0 +1,23 @@
+# Laptop Controls, Vitals & `strikelabs-rootd`
+
+## Performance & Power (`crates/daemon/src/performance.rs`, `crates/rootd/src/power.rs`)
+
+- **Power Profiles:** Reads and switches `Balanced` / `Performance` via `net.hadess.PowerProfiles` (`power-profiles-daemon`).
+- **Cool Mode (25 W RAPL Cap):** On Intel systems exposing `/sys/class/powercap/intel-rapl:0`, `strikelabs-rootd` backs up original PL1/PL2 limits and applies a 25 W cap, restoring originals on disable, service stop, or restart.
+- **Fan Control (Optional HP WMI):** Detects `hwmon` chip `hp` (`pwm1_enable`) for `Auto` / `Max` fan mode. On non-HP laptops without `hp-wmi`, `fan_control` is reported as `false` and the UI disables HP-specific fan controls cleanly.
+
+## Per-App Network Booster (`crates/rootd/src/network.rs`)
+
+- Uses `nftables` + cgroup v2 (`app.slice`) matching to route selected applications over Ethernet or Wi-Fi, block apps, and measure per-app upload/download byte counters.
+- Automatically pauses interface pinning when a VPN tunnel interface is active while preserving block rules and traffic counters.
+
+## Vitals & Storage Health (`crates/daemon/src/vitals.rs`)
+
+- **CPU / GPU / Memory:** `/proc/stat`, `/proc/meminfo`, `coretemp` hwmon, and `nvidia-smi` telemetry.
+- **Drives:** Detects `SSD` vs `HDD` (`queue/rotational`), `TRIM` support (`queue/discard_max_bytes`), SMART health, wear percentage, power cycles, power-on hours, total data written, unsafe shutdowns, and media errors via UDisks2.
+
+## Overclocking & Settings (`crates/daemon/src/overclock.rs`, `crates/daemon/src/settings.rs`)
+
+- **NVIDIA tuning:** The daemon reads clocks and limits through NVML (`libnvidia-ml.so.1`). Clock offsets, power limit, and clock locks are set by `strikelabs-rootd` (`crates/rootd/src/gpu.rs`), within fixed bounds, on the first GPU only. Setting them has not been verified on hardware: the service's `CapabilityBoundingSet` may be too narrow for the driver to accept writes.
+- **Known limits:** The service resets GPU clocks, power limit, and persistence mode whenever it starts or stops, which also undoes settings made by other tools. A failed fan restore skips that GPU reset.
+- **System Info:** Battery health (`energy_full` vs `energy_full_design`, cycle count), active `sched-ext` scheduler, and `fwupdmgr` firmware update checks.
