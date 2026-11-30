@@ -6,25 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-### Changed
-
-- Renamed the project from Strike Labs to **Skysworth Labs**: app, command (`skysworthlabs`), services, crates and folders. The install scripts take over an existing Strike Labs install.
-- New backup snapshots go to `SkysworthLabs-Backups/`; older `StrikeLabs-Backups/` snapshots are still listed, restored and never pruned.
-- Renamed Network Booster to **Network Center**.
-- The Storage and Overclock pages now say they are untested.
-
-## [0.1.0] - 2026-11-30
+## [0.1.0] - 2026-12-01
 
 ### Added
 
-- **Logitech HID++ 2.0 (`strikelabs-hidpp`):** Device-agnostic `hidraw` discovery, dynamic capability probing (`0x0001`/`0x0005`), DPI and polling rate configuration, onboard profile editing with CRC verification and automatic `original-<unit-id>` backup/restore, zone RGB effects (`0x8070`), and per-key RGB lighting (`0x8080`) with persistent re-application on login/replug.
-- **Bluetooth Audio & Soundcore (`strikelabs-soundcore`):** Universal BlueZ + PipeWire/PulseAudio headset telemetry and volume/mute controls, plus Soundcore Space Q45 (`A3040`) RFCOMM state and ambient/ANC mode control.
-- **Storage Toolkit (`strikelabs-daemon`):** Block device discovery, SMART health via UDisks2, safe mount/eject (`udisksctl`), incremental folder mirroring with guards against unmounted drives, nested folders, and accidental deletion, and scheduled snapshot backups with restore.
-- **Laptop Controls (`strikelabs-rootd`):** `SO_PEERCRED`-verified privileged helper for Intel RAPL power limits (Cool 25 W cap), `power-profiles-daemon` switching, optional `hp-wmi` fan control, per-app `nftables` cgroup v2 network routing and traffic counters, system vitals, and NVIDIA GPU tuning.
-- **Desktop App & CLI:** Tauri 2 + Svelte 5 desktop interface with system tray integration, single-instance toggling, optional Omen key shortcut setup, and the `strikelabs` CLI.
+- **Logitech HID++ 2.0 (`skysworthlabs-hidpp`):** Device-agnostic `hidraw` discovery, dynamic capability probing (`0x0001`/`0x0005`), DPI and polling rate configuration, onboard profile editing with CRC verification and automatic `original-<unit-id>` backup/restore, wireless receiver index (`1..=6`) & battery (`0x1000`/`0x1004`) support, zone RGB effects (`0x8070`), and per-key RGB lighting (`0x8080`) with event-driven re-application on login, replug, and sleep wake.
+- **Bluetooth Audio & Soundcore (`skysworthlabs-soundcore`):** Universal BlueZ (`zbus`) + PipeWire/PulseAudio headset telemetry and volume/mute controls, plus Soundcore Space Q45 (`A3040`) RFCOMM state and ambient/ANC mode control.
+- **Display & Gamepad Modules (`skysworthlabs-display`, `skysworthlabs-gamepad`):** Direct `/dev/i2c-*` DDC/CI VCP control and eDP backlight discovery, plus non-invasive DualSense/`evdev` gamepad telemetry without Steam Input interference.
+- **Declarative Device Registry (`skysworthlabs-registry`):** Built-in TOML device descriptors with `$XDG_CONFIG_HOME/skysworthlabs/devices/*.toml` user overrides.
+- **Storage Toolkit (`skysworthlabs-daemon`):** Block device discovery, SMART health via UDisks2 D-Bus (`zbus`), safe mount/eject, `FICLONE` reflink + `copy_file_range` incremental folder mirroring with mount and deletion safety guards, and scheduled snapshot backups with restore (`SkysworthLabs-Backups/` and legacy `StrikeLabs-Backups/`).
+- **System Controls & Root Helper (`skysworthlabs-rootd`):** `SO_PEERCRED`-verified privileged helper for Intel/AMD RAPL power limits (Cool 25 W cap), `power-profiles-daemon` (`Balanced`, `Performance`, `Powersave`), optional multi-vendor fan control, per-app `nftables` cgroup v2 Network Center, persistent NVML + AMD/Intel sysfs GPU telemetry, and tracked NVIDIA GPU tuning (`/run/skysworthlabs/gpu.json`).
+- **Desktop App, Detached Tray & CLI:** Tauri 2 + Svelte 5 responsive desktop interface with automatic Desktop PC vs. Laptop detection, `°C`/`°F` temperature toggle, two-tab My Gear view, lightweight detached `skysworthlabs-tray` (`ksni`), optional Omen key shortcut on KDE Plasma, multi-distro packaging specs (`PKGBUILD`, `.deb`, `.rpm`, Polkit), and the `skysworthlabs` CLI.
+
+### Changed
+
+- Renamed the project from Strike Labs to **Skysworth Labs** (`skysworthlabs*`) with automatic migration from earlier installs (`migrate.sh`, `install-root`).
+- Migrated `skysworthlabsd` to an async `tokio` runtime with per-subsystem locks and `NETLINK_KOBJECT_UEVENT` + `logind` event-driven hotplug/resume, replacing `nvidia-smi`, `busctl`, `bluetoothctl`, `powerprofilesctl`, `udisksctl`, and `fwupdmgr` polling subprocesses.
 
 ### Known limitations
 
-- Storage operations (mirroring, backup, restore, eject) have not been tested on hardware in this release. Keep a separate copy of anything important.
-- NVIDIA GPU tuning has not been tested on hardware and writes may fail. The root service also resets GPU clocks, power limit and persistence mode whenever it starts or stops.
-- Long copy jobs block the background service until they finish.
+- Storage operations (mirroring, backup, restore, eject) and NVIDIA GPU tuning have not been verified on hardware in this pre-release. Keep a separate copy of important files.
