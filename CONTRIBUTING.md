@@ -1,6 +1,6 @@
-# Contributing to Strike Labs
+# Contributing to Skysworth Labs
 
-Thank you for your interest in contributing to Strike Labs! Whether you are fixing a bug, adding support for new peripherals or laptops, improving the UI, or updating documentation, contributions are very welcome.
+Thank you for your interest in contributing to Skysworth Labs! Whether you are fixing a bug, adding support for new peripherals or laptops, improving the UI, or updating documentation, contributions are very welcome.
 
 ## Getting Started
 
@@ -32,7 +32,7 @@ sudo pacman -S base-devel webkit2gtk-4.1 gtk3 libayatana-appindicator librsvg \
 ./dev
 ```
 
-This builds `strikelabsd`, pauses any installed user service, starts the local daemon, and opens the Tauri development window.
+This builds `skysworthlabsd`, pauses any installed user service, starts the local daemon, and opens the Tauri development window.
 
 ## Before You Open a Pull Request
 
@@ -52,8 +52,8 @@ Make sure `app/node_modules` is installed (`pnpm --dir app install --frozen-lock
    - Do not modify `ALLOWED_FEATURES` in `crates/hidpp/src/device.rs` to allow firmware flashing or factory reset commands.
    - Always validate removable-media paths (`/run/media/`, `/media/`, `/mnt/`) against `/proc/mounts` before writing.
    - Use atomic file writes (temp file + `sync_all` + `rename`) for persisted configuration files and mirrors.
-   - Keep `strikelabs-rootd` actions strictly allowlisted and reversible.
-4. **Artwork Sync:** `packaging/icons/strikelabs.svg` and `app/src/lib/mark.svg` must keep matching `<path d="...">` shapes (enforced by `packaging/test-icons.sh`). If you update the icon, regenerate PNGs with `sh packaging/make-icons.sh`.
+   - Keep `skysworthlabs-rootd` actions strictly allowlisted and reversible.
+4. **Artwork Sync:** `packaging/icons/skysworthlabs.svg` and `app/src/lib/mark.svg` must keep matching `<path d="...">` shapes (enforced by `packaging/test-icons.sh`). If you update the icon, regenerate PNGs with `sh packaging/make-icons.sh`.
 5. **Public Repository Hygiene:** Never commit proprietary vendor binaries, installers, extracted DLLs, personal device captures, or build outputs. When sharing HID++ or Bluetooth packet captures in issues or PRs, redact serial numbers, unit IDs, and MAC addresses.
 
 ## Documentation

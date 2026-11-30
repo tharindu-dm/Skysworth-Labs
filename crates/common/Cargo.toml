@@ -1,13 +1,13 @@
 [package]
-name = "strikelabs-common"
-description = "Shared IPC protocol and message types for Strike Labs"
+name = "skysworthlabs-common"
+description = "Shared IPC protocol and message types for Skysworth Labs"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [dependencies]
-strikelabs-hidpp = { path = "../hidpp" }
-strikelabs-soundcore = { path = "../soundcore" }
+skysworthlabs-hidpp = { path = "../hidpp" }
+skysworthlabs-soundcore = { path = "../soundcore" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

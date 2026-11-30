@@ -1,8 +1,16 @@
 # Installation & Setup
 
-Strike Labs is built from source. There are no prebuilt packages yet.
+Skysworth Labs is built from source. There are no prebuilt packages yet.
 
 > **Early release (0.1).** Developed and tried on one laptop (HP Victus 15, CachyOS, KDE Plasma). CI builds and tests on Ubuntu 24.04, but the app has not been tried there on real hardware. Other distributions are untested.
+
+## Upgrading from Strike Labs
+
+The project was renamed from Strike Labs to Skysworth Labs. Run `./install`, then `sudo ./install-root`.
+
+- `./install` copies your settings and mouse backups to the `skysworthlabs` folders and removes the old programs. The old data stays where it was.
+- `sudo ./install-root` has the old root service restore hardware defaults, then removes it. Until you run it, laptop controls are unavailable.
+- The command is now `skysworthlabs`.
 
 ## 1. Install the prerequisites
 
@@ -38,13 +46,13 @@ Each one enables a feature. Without it, that feature is unavailable.
 | `nvidia-smi` and the NVIDIA driver | GPU telemetry and tuning |
 | `fwupdmgr` | Firmware update checks |
 
-Quit Solaar, Piper and OpenRGB before using Strike Labs, so two tools do not write to the same device.
+Quit Solaar, Piper and OpenRGB before using Skysworth Labs, so two tools do not write to the same device.
 
 ## 2. Get the source
 
 ```sh
-git clone https://github.com/tharindu-dm/StrikeLabs.git
-cd StrikeLabs
+git clone https://github.com/tharindu-dm/SkysworthLabs.git
+cd SkysworthLabs
 ```
 
 To build a particular release, list the tags with `git tag` and check one out, for example `git checkout v0.1.0`.
@@ -63,17 +71,17 @@ It builds a release, then installs:
 
 | What | Where |
 |---|---|
-| `strikelabsd`, `strikelabs`, `strikelabs-app` | `~/.local/bin/` |
-| User service, enabled at login | `~/.config/systemd/user/strikelabsd.service` |
+| `skysworthlabsd`, `skysworthlabs`, `skysworthlabs-app` | `~/.local/bin/` |
+| User service, enabled at login | `~/.config/systemd/user/skysworthlabsd.service` |
 | Menu entry and icons | `~/.local/share/applications/`, `~/.local/share/icons/` |
 
 On KDE Plasma it also assigns the Omen key to open or close the window, unless another shortcut already uses that key.
 
-If `strikelabs` is not found in your terminal, add `~/.local/bin` to your `PATH`.
+If `skysworthlabs` is not found in your terminal, add `~/.local/bin` to your `PATH`.
 
 ## 4. Install the root helper
 
-This step is needed for the laptop controls, the network booster, GPU tuning, and the udev rule that lets you reach Logitech devices.
+This step is needed for the laptop controls, Network Center, GPU tuning, and the udev rule that lets you reach Logitech devices.
 
 Read [`SECURITY.md`](../SECURITY.md) first, and run it only on a source tree you trust. Run it with `sudo` from your own account:
 
@@ -85,20 +93,20 @@ It installs:
 
 | What | Where |
 |---|---|
-| `strikelabs-rootd` | `/usr/local/lib/strikelabs/` |
-| Allowed user ID (yours) | `/etc/strikelabs/rootd.json` |
+| `skysworthlabs-rootd` | `/usr/local/lib/skysworthlabs/` |
+| Allowed user ID (yours) | `/etc/skysworthlabs/rootd.json` |
 | Service and socket | `/etc/systemd/system/` |
-| udev rule for Logitech `hidraw` devices | `/etc/udev/rules.d/70-strikelabs.rules` |
+| udev rule for Logitech `hidraw` devices | `/etc/udev/rules.d/70-skysworthlabs.rules` |
 
 ## 5. Check that it works
 
 ```sh
-systemctl --user status strikelabsd   # should be active
-strikelabs info                       # lists connected Logitech HID++ devices
-strikelabs root-status                # answers if the root helper is installed
+systemctl --user status skysworthlabsd   # should be active
+skysworthlabs info                       # lists connected Logitech HID++ devices
+skysworthlabs root-status                # answers if the root helper is installed
 ```
 
-Then open **Strike Labs** from your application menu. Closing the window keeps the app in the system tray.
+Then open **Skysworth Labs** from your application menu. Closing the window keeps the app in the system tray.
 
 ## Update
 
@@ -117,22 +125,22 @@ sudo ./uninstall-root   # restores hardware defaults, removes the root helper an
 ./uninstall             # removes the app and user service
 ```
 
-Backups in `~/.local/share/strikelabs/` are kept.
+Backups in `~/.local/share/skysworthlabs/` are kept.
 
 ## Troubleshooting
 
 | Problem | What to try |
 |---|---|
 | A mouse or keyboard is not listed | Run `sudo ./install-root` for the udev rule, replug the device, and quit other tools that control it. |
-| Laptop controls are unavailable | Run `strikelabs root-status`. Only the account that ran `sudo ./install-root` may use the helper. |
+| Laptop controls are unavailable | Run `skysworthlabs root-status`. Only the account that ran `sudo ./install-root` may use the helper. |
 | Fan or network settings stay changed after uninstalling | Reboot. |
 | The Omen key does nothing | Free it in **System Settings > Keyboard > Shortcuts**, then run `./install` again. |
 
 Logs:
 
 ```sh
-journalctl --user -u strikelabsd -n 50
-journalctl -u strikelabs-rootd -n 50
+journalctl --user -u skysworthlabsd -n 50
+journalctl -u skysworthlabs-rootd -n 50
 ```
 
 Remove serial numbers, MAC addresses and usernames before you paste logs into an issue.

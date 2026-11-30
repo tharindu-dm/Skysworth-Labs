@@ -2,7 +2,7 @@
 
 ## Logitech HID++ 2.0 (Device-Agnostic Discovery)
 
-Strike Labs discovers **any** Logitech (`0x046D`) `hidraw` interface whose HID report descriptor declares long HID++ report `0x11` on a vendor usage page (`>= 0xFF00`).
+Skysworth Labs discovers **any** Logitech (`0x046D`) `hidraw` interface whose HID report descriptor declares long HID++ report `0x11` on a vendor usage page (`>= 0xFF00`).
 
 ### Device Classification (`crates/hidpp/src/device.rs`)
 1. Queries HID++ `0x0005` function `2` (`getDeviceType`):
@@ -24,11 +24,11 @@ The UI (`MousePage.svelte` and `KeyboardPage.svelte`) adapts its visible tabs an
 
 ## Bluetooth Headsets (`crates/daemon/src/headset.rs`)
 
-Strike Labs uses a two-tier model for Bluetooth audio:
+Skysworth Labs uses a two-tier model for Bluetooth audio:
 
 1. **Universal Tier (Any Bluetooth Headset):**
    - Discovers paired and connected BlueZ audio headsets (`Icon: audio-headset` / `audio-headphones` or A2DP/HFP/HSP UUIDs, excluding phones and PCs).
    - Reads battery percentage via BlueZ (`bluetoothctl info`).
    - Reads active PipeWire / PulseAudio sink volume, mute state, Bluetooth codec (`LDAC`, `AAC`, `SBC`, etc.), and profile (`a2dp-sink`, `headset-head-unit`) via `pactl`, and exposes volume/mute controls.
 2. **Soundcore Tier (`crates/soundcore`):**
-   - When a Soundcore Space Q45 (`A3040`) is connected, Strike Labs opens RFCOMM channel 15 to read firmware/serial/EQ/paired-devices state and control Ambient Sound modes (Noise Cancelling, Transparency, Normal).
+   - When a Soundcore Space Q45 (`A3040`) is connected, Skysworth Labs opens RFCOMM channel 15 to read firmware/serial/EQ/paired-devices state and control Ambient Sound modes (Noise Cancelling, Transparency, Normal).

@@ -2,7 +2,8 @@
 # Gives the Omen key to the hub in Plasma, unless something else already uses it.
 # shortcut.sh install <app-binary> | shortcut.sh remove
 set -eu
-id=strikelabs-toggle.desktop
+# SHORTCUT_ID names another entry, to remove one from an earlier project name.
+id=${SHORTCUT_ID:-skysworthlabs-toggle.desktop}
 key='Launch (2)'
 data=${XDG_DATA_HOME:-$HOME/.local/share}
 config=${XDG_CONFIG_HOME:-$HOME/.config}
@@ -79,9 +80,9 @@ install_shortcut() {
 		cat <<EOF
 [Desktop Entry]
 Type=Application
-Name=Strike Labs: open or close
+Name=Skysworth Labs: open or close
 Exec=$1 --toggle
-Icon=strikelabs
+Icon=skysworthlabs
 NoDisplay=true
 X-KDE-GlobalAccel-CommandShortcut=true
 EOF

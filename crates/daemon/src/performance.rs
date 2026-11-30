@@ -1,11 +1,22 @@
 //! The laptop's readings and modes. Sensors are read here; changes that need root go to the root service.
-use crate::root_client;
+use crate::{dbus, root_client, vitals};
 use serde::{Deserialize, Serialize};
+use skysworthlabs_common::root::{FanMode, RootCommand, COOL_LONG_UW};
+use skysworthlabs_common::{PerfMode, Performance};
 use std::fs;
 use std::path::PathBuf;
-use std::process::Command;
-use strikelabs_common::root::{FanMode, RootCommand, COOL_LONG_UW};
-use strikelabs_common::{PerfMode, Performance};
+
+const FAN_HWMON_CHIPS: &[&str] = &[
+    "hp",
+    "asus-nb-wmi",
+    "thinkpad",
+    "dell_smm",
+    "acer",
+    "lenovo_legion",
+    "nct6775",
+    "it87",
+    "asus-ec-sensors",
+];
 
 /// The desktop's power profiles.
 pub trait Profiles: Send {
@@ -13,40 +24,22 @@ pub trait Profiles: Send {
     fn set(&mut self, name: &str) -> Result<(), String>;
 }
 
-/// power-profiles-daemon, reached with its own tools and a time limit.
+/// `power-profiles-daemon` / `tuned-ppd` reached natively over D-Bus (`zbus`),
+/// with direct ACPI `platform_profile` fallback when PPD is absent.
 pub struct PowerProfiles;
-
-fn run(arguments: &[&str]) -> Result<String, String> {
-    let output = Command::new("timeout")
-        .arg("5")
-        .args(arguments)
-        .output()
-        .map_err(|e| format!("could not run {}: {e}", arguments[0]))?;
-    if !output.status.success() {
-        let said = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("{} failed: {}", arguments[0], said.trim()));
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
-}
 
 impl Profiles for PowerProfiles {
     fn get(&mut self) -> Result<String, String> {
-        // Polled while the page is open, so the quick native tool rather than powerprofilesctl.
-        let reply = run(&[
-            "busctl",
-            "--system",
-            "get-property",
-            "net.hadess.PowerProfiles",
-            "/net/hadess/PowerProfiles",
-            "net.hadess.PowerProfiles",
-            "ActiveProfile",
-        ])?;
-        // The reply reads: s "balanced"
-        reply.split('"').nth(1).map(str::to_string).ok_or_else(|| format!("unexpected reply: {reply}"))
+        if let Ok(profile) = dbus::get_power_profile() {
+            return Ok(profile);
+        }
+        fs::read_to_string("/sys/firmware/acpi/platform_profile")
+            .map(|s| s.trim().to_string())
+            .map_err(|e| format!("PowerProfiles D-Bus and ACPI platform_profile unavailable: {e}"))
     }
 
     fn set(&mut self, name: &str) -> Result<(), String> {
-        run(&["powerprofilesctl", "set", name]).map(drop)
+        dbus::set_power_profile(name)
     }
 }
 
@@ -67,13 +60,19 @@ impl Laptop {
         Self { sys, saved, root, profiles }
     }
 
-    /// The folder of the sensor chip called `name`.
-    fn hwmon(&self, name: &str) -> Option<PathBuf> {
-        fs::read_dir(self.sys.join("class/hwmon"))
-            .ok()?
-            .flatten()
-            .map(|entry| entry.path())
-            .find(|path| fs::read_to_string(path.join("name")).is_ok_and(|n| n.trim() == name))
+    /// The folder of the first matching sensor chip in `names`.
+    fn hwmon_any(&self, names: &[&str]) -> Option<PathBuf> {
+        let entries: Vec<PathBuf> =
+            fs::read_dir(self.sys.join("class/hwmon")).ok()?.flatten().map(|e| e.path()).collect();
+        for chip in names {
+            if let Some(dir) = entries
+                .iter()
+                .find(|path| fs::read_to_string(path.join("name")).is_ok_and(|n| n.trim() == *chip))
+            {
+                return Some(dir.clone());
+            }
+        }
+        None
     }
 
     fn limit_uw(&self) -> Option<u64> {
@@ -81,24 +80,23 @@ impl Laptop {
     }
 
     pub fn read(&mut self) -> Performance {
-        let fans = self.hwmon("hp");
+        let fans = self.hwmon_any(FAN_HWMON_CHIPS);
         let fan_value = |file: &str| fans.as_ref().and_then(|dir| number(dir.join(file)));
         let limit = self.limit_uw();
+        let power_profile = self.profiles.get().ok();
         // Told from what the machine is doing, not from what was last asked.
         let mode = if limit.is_some_and(|l| l <= COOL_LONG_UW) {
             Some(PerfMode::Cool)
         } else {
-            match self.profiles.get().as_deref() {
-                Ok("performance") => Some(PerfMode::Performance),
-                Ok("balanced") => Some(PerfMode::Balanced),
+            match power_profile.as_deref() {
+                Some("performance") => Some(PerfMode::Performance),
+                Some("balanced") => Some(PerfMode::Balanced),
+                Some("power-saver") => Some(PerfMode::Powersave),
                 _ => None,
             }
         };
         Performance {
-            cpu_c: self
-                .hwmon("coretemp")
-                .and_then(|dir| number(dir.join("temp1_input")))
-                .map(|millis| (millis / 1000) as u32),
+            cpu_c: vitals::find_cpu_temp_c(&self.sys),
             fans_rpm: ["fan1_input", "fan2_input"]
                 .iter()
                 .filter_map(|file| fan_value(file))
@@ -111,13 +109,18 @@ impl Laptop {
             },
             fan_control: fans.as_ref().is_some_and(|dir| dir.join("pwm1_enable").exists()),
             mode,
+            power_profile,
             limit_w: limit.map(|l| (l / 1_000_000) as u32),
             root: root_client::status(&self.root).err(),
         }
     }
 
     pub fn set_mode(&mut self, mode: PerfMode) -> Result<(), String> {
-        let profile = if mode == PerfMode::Performance { "performance" } else { "balanced" };
+        let profile = match mode {
+            PerfMode::Performance => "performance",
+            PerfMode::Powersave => "power-saver",
+            PerfMode::Cool | PerfMode::Balanced => "balanced",
+        };
         self.profiles.set(profile)?;
         let cool = mode == PerfMode::Cool;
         if let Err(e) = root_client::send(&self.root, RootCommand::SetCool { on: cool }) {
@@ -148,7 +151,9 @@ impl Laptop {
             if let Some(dir) = self.saved.parent() {
                 fs::create_dir_all(dir)?;
             }
-            fs::write(&self.saved, serde_json::to_vec(&Saved { mode })?)
+            let part = self.saved.with_extension("part");
+            fs::write(&part, serde_json::to_vec(&Saved { mode })?)?;
+            fs::rename(&part, &self.saved)
         };
         write().map_err(|e| format!("The mode is set but could not be saved: {e}"))
     }

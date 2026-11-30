@@ -1,5 +1,5 @@
 [package]
-name = "strikelabs-soundcore"
+name = "skysworthlabs-soundcore"
 description = "Soundcore Space Q45 (A3040) RFCOMM protocol framing and state parser"
 version.workspace = true
 edition.workspace = true

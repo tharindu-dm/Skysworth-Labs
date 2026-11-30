@@ -1,38 +1,42 @@
-//! The single owner of the devices. Requests are handled one at a time.
+//! The device owner and fine-grained subsystem hub.
+pub mod dbus;
 pub mod gear;
 pub mod headset;
 mod keyboard;
 pub mod network;
+pub mod nvml;
 pub mod overclock;
 pub mod performance;
 pub mod root_client;
 pub mod settings;
 pub mod storage;
+pub mod system;
+pub mod uevent;
 pub mod vitals;
 mod watch;
 
-/// `base/strikelabs/rel`, or while that does not exist, the same file under the
+/// `base/skysworthlabs/rel`, or while that does not exist, the same file under the
 /// newest earlier project name that has it, so earlier backups are still found.
 pub fn data_path(base: &std::path::Path, rel: &str) -> std::path::PathBuf {
-    let new = base.join("strikelabs").join(rel);
+    let new = base.join("skysworthlabs").join(rel);
     if new.exists() {
         return new;
     }
-    ["victuslabs", "localhub"]
+    ["strikelabs", "victuslabs", "localhub"]
         .iter()
         .map(|name| base.join(name).join(rel))
         .find(|old| old.exists())
         .unwrap_or(new)
 }
 
-use std::io;
-use std::path::PathBuf;
-use strikelabs_common::{
+use skysworthlabs_common::{
     Command, Keyboard, KeyboardLighting, Mouse, Profile, Request, Response, State, PROTOCOL_VERSION,
 };
-use strikelabs_hidpp::device::{Device, Error};
-use strikelabs_hidpp::transport::Transport;
-use strikelabs_hidpp::{backup, dpi, lighting, onboard, rate};
+use skysworthlabs_hidpp::device::{Device, Error};
+use skysworthlabs_hidpp::transport::Transport;
+use skysworthlabs_hidpp::{backup, dpi, lighting, onboard, rate};
+use std::io;
+use std::path::PathBuf;
 pub use watch::Watcher;
 
 /// Opens the mouse; `Ok(None)` when it is not plugged in.
@@ -42,6 +46,7 @@ pub struct Service<T> {
     backups: PathBuf,
     open: Opener<T>,
     mouse: Option<Device<T>>,
+    cached_mouse: Option<Mouse>,
     open_keyboard: Option<Opener<T>>,
     /// Where the keyboard lighting is kept, and what it holds.
     lighting_file: PathBuf,
@@ -52,7 +57,7 @@ pub struct Service<T> {
     /// The root service's socket; without one it counts as not installed.
     root: Option<std::path::PathBuf>,
     laptop: Option<performance::Laptop>,
-    booster: Option<network::Booster>,
+    center: Option<network::Center>,
     vitals: vitals::VitalsReader,
     gear: gear::GearReader,
     overclock: Option<overclock::OverclockReader>,
@@ -68,6 +73,7 @@ impl<T: Transport> Service<T> {
             backups,
             open,
             mouse: None,
+            cached_mouse: None,
             open_keyboard: None,
             lighting_file: PathBuf::new(),
             lighting: KeyboardLighting::Default,
@@ -75,7 +81,7 @@ impl<T: Transport> Service<T> {
             mouse_previewed: false,
             root: None,
             laptop: None,
-            booster: None,
+            center: None,
             vitals: vitals::VitalsReader::default(),
             gear: gear::GearReader::default(),
             overclock: None,
@@ -140,6 +146,11 @@ impl<T: Transport> Service<T> {
 
     pub fn transport_mut(&mut self) -> Option<&mut T> {
         self.mouse.as_mut().map(Device::transport_mut)
+    }
+
+    pub fn invalidate_hidpp_cache(&mut self) {
+        self.mouse = None;
+        self.cached_mouse = None;
     }
 
     /// Live lighting. Nothing is saved and the devices are not read back.
@@ -238,14 +249,14 @@ impl<T: Transport> Service<T> {
         })
     }
 
-    pub fn with_network(mut self, booster: network::Booster) -> Self {
-        self.booster = Some(booster);
+    pub fn with_network(mut self, center: network::Center) -> Self {
+        self.center = Some(center);
         self
     }
 
     /// Sends the saved network choices again if the root service lost them.
     pub fn reapply_network(&mut self) -> Result<(), String> {
-        self.booster.as_mut().map_or(Ok(()), network::Booster::reapply)
+        self.center.as_mut().map_or(Ok(()), network::Center::reapply)
     }
 
     /// Storage & external drive requests; `None` for every other command.
@@ -305,24 +316,24 @@ impl<T: Transport> Service<T> {
         let wanted = matches!(
             command,
             Command::Network
-                | Command::SetBooster { .. }
+                | Command::SetCenter { .. }
                 | Command::SetOtherApps { .. }
                 | Command::SetAppRule { .. }
         );
         if !wanted {
             return None;
         }
-        let Some(booster) = self.booster.as_mut() else {
-            return Some(Response::Unavailable { reason: "The network booster is not set up.".into() });
+        let Some(center) = self.center.as_mut() else {
+            return Some(Response::Unavailable { reason: "Network Center is not set up.".into() });
         };
         let changed = match command {
-            Command::SetBooster { enabled } => booster.set_enabled(*enabled),
-            Command::SetOtherApps { link } => booster.set_other(*link),
-            Command::SetAppRule { id, rule } => booster.set_rule(id.clone(), *rule),
+            Command::SetCenter { enabled } => center.set_enabled(*enabled),
+            Command::SetOtherApps { link } => center.set_other(*link),
+            Command::SetAppRule { id, rule } => center.set_rule(id.clone(), *rule),
             _ => Ok(()),
         };
         Some(match changed {
-            Ok(()) => Response::Network(booster.view()),
+            Ok(()) => Response::Network(center.view()),
             Err(e) => Response::Error(e),
         })
     }
@@ -437,16 +448,20 @@ impl<T: Transport> Service<T> {
         // An I/O failure means the handle is dead (unplugged or replugged).
         // Every command is safe to repeat, so retry once on a fresh handle.
         if had_device && is_io(&outcome) {
-            self.mouse = None;
+            self.invalidate_hidpp_cache();
             outcome = self.run(&command);
         }
         if is_io(&outcome) {
-            self.mouse = None;
+            self.invalidate_hidpp_cache();
         }
+        let sys = system_info();
         match outcome {
-            Ok(state) => {
-                Response::Ok(State { laptop_name: laptop_name(), keyboard: self.read_keyboard(), ..state })
-            }
+            Ok(state) => Response::Ok(State {
+                laptop_name: sys.name,
+                chassis: sys.chassis,
+                keyboard: self.read_keyboard(),
+                ..state
+            }),
             Err(e) => Response::Error(e.to_string()),
         }
     }
@@ -457,16 +472,23 @@ impl<T: Transport> Service<T> {
         }
         if self.mouse.is_none() {
             self.mouse = (self.open)()?.map(Device::new);
+            self.cached_mouse = None;
         }
         let Some(mouse) = self.mouse.as_mut() else {
+            self.cached_mouse = None;
+            let sys = system_info();
             return match command {
-                Command::State => Ok(State { laptop_name: laptop_name(), ..State::default() }),
+                Command::State => {
+                    Ok(State { laptop_name: sys.name, chassis: sys.chassis, ..State::default() })
+                }
                 _ => Err("the mouse is not connected".into()),
             };
         };
+        let mut mutated = false;
         match command {
             Command::State => {}
             Command::SaveProfile { sector, settings } => {
+                mutated = true;
                 let rates = rate::supported(mouse)?;
                 let values = dpi::supported(mouse)?;
                 let settings = onboard::ProfileSettings {
@@ -480,6 +502,7 @@ impl<T: Transport> Service<T> {
                 })?;
             }
             Command::SaveMouseLighting { sector, zones } => {
+                mutated = true;
                 edit_profile(&self.backups, mouse, *sector, |old| onboard::apply_lighting(old, zones))?;
             }
             // Handled above, before the mouse is needed.
@@ -494,7 +517,7 @@ impl<T: Transport> Service<T> {
             | Command::SetMode { .. }
             | Command::SetFan { .. }
             | Command::Network
-            | Command::SetBooster { .. }
+            | Command::SetCenter { .. }
             | Command::SetOtherApps { .. }
             | Command::SetAppRule { .. }
             | Command::Headset
@@ -517,11 +540,51 @@ impl<T: Transport> Service<T> {
             | Command::RunBackupJob { .. }
             | Command::RestoreBackup { .. } => {}
             Command::ActivateProfile { sector } => {
+                mutated = true;
                 require_profile(mouse, *sector)?;
                 onboard::activate(mouse, *sector)?;
             }
         }
-        Ok(State { laptop_name: laptop_name(), mouse: Some(read_mouse(mouse)?), ..State::default() })
+        let mouse_state = if !mutated {
+            if let Some(mut cached) = self.cached_mouse.clone() {
+                // Fast liveness + live DPI/sector refresh (avoids re-reading 96+ 16B flash chunks).
+                if cached.dpi_max > 0 {
+                    cached.current_dpi = dpi::current(mouse)?;
+                } else {
+                    let _ = mouse.name()?;
+                }
+                if cached.has_onboard {
+                    let active = onboard::active_sector(mouse)?;
+                    let onboard_mode = onboard::is_onboard_mode(mouse)?;
+                    if active != cached.active_sector || onboard_mode != cached.onboard_mode {
+                        let fresh = read_mouse(mouse)?;
+                        self.cached_mouse = Some(fresh.clone());
+                        fresh
+                    } else {
+                        self.cached_mouse = Some(cached.clone());
+                        cached
+                    }
+                } else {
+                    self.cached_mouse = Some(cached.clone());
+                    cached
+                }
+            } else {
+                let fresh = read_mouse(mouse)?;
+                self.cached_mouse = Some(fresh.clone());
+                fresh
+            }
+        } else {
+            let fresh = read_mouse(mouse)?;
+            self.cached_mouse = Some(fresh.clone());
+            fresh
+        };
+        let sys = system_info();
+        Ok(State {
+            laptop_name: sys.name,
+            chassis: sys.chassis,
+            mouse: Some(mouse_state),
+            ..State::default()
+        })
     }
 }
 
@@ -567,7 +630,7 @@ fn edit_profile<T: Transport>(
     Ok(())
 }
 
-/// Keeps one copy of the memory as it was before Strike Labs first changed it.
+/// Keeps one copy of the memory as it was before Skysworth Labs first changed it.
 fn ensure_backup<T: Transport>(
     root: &std::path::Path,
     mouse: &mut Device<T>,
@@ -594,12 +657,8 @@ fn ensure_backup<T: Transport>(
     Ok(())
 }
 
-fn laptop_name() -> String {
-    std::fs::read_to_string("/sys/class/dmi/id/product_name")
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "Laptop".to_string())
+fn system_info() -> system::SystemIdentity {
+    system::detect_system(std::path::Path::new("/sys"), std::path::Path::new("/proc"))
 }
 
 fn read_mouse<T: Transport>(mouse: &mut Device<T>) -> Result<Mouse, Error> {
@@ -622,7 +681,7 @@ fn read_mouse<T: Transport>(mouse: &mut Device<T>) -> Result<Mouse, Error> {
                 sector,
                 enabled,
                 valid: onboard::crc_ok(&data),
-                settings: strikelabs_common::ProfileSettings {
+                settings: skysworthlabs_common::ProfileSettings {
                     report_rate_ms: p.report_rate_ms,
                     // Unused stages are 0 or 0xFFFF on the device, 0 for clients.
                     dpi: p.dpi.map(|d| if d == u16::MAX { 0 } else { d }),

@@ -1,0 +1,11 @@
+Package: skysworthlabs
+Version: 0.1.0
+Section: utils
+Priority: optional
+Architecture: amd64
+Depends: libgtk-3-0, libwebkit2gtk-4.1-0, nftables, udisks2, bluez, systemd
+Recommends: power-profiles-daemon, fwupd
+Maintainer: Skysworth Labs Contributors
+Description: Local, zero-telemetry Linux hardware & peripheral orchestration suite
+ Background daemon, pure-Rust SNI tray, CLI, and desktop UI for peripherals,
+ monitors (DDC/CI), gamepads, external storage, and laptop/GPU tuning.

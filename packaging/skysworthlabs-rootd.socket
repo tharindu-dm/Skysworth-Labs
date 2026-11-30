@@ -1,8 +1,8 @@
 [Unit]
-Description=Strike Labs root service socket
+Description=Skysworth Labs root service socket
 
 [Socket]
-ListenStream=/run/strikelabs/rootd.sock
+ListenStream=/run/skysworthlabs/rootd.sock
 SocketMode=0660
 SocketGroup=@GROUP@
 DirectoryMode=0755

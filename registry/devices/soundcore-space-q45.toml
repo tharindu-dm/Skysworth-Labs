@@ -1,0 +1,12 @@
+[device]
+id = "soundcore-space-q45"
+name = "Soundcore Space Q45"
+category = "headset"
+protocol = "soundcore_rfcomm"
+bt_name_patterns = ["space q45", "q45"]
+rfcomm_channel = 15
+route = "#/headset"
+
+[capabilities]
+anc_modes = ["noise_cancelling", "transparency", "normal"]
+eq_bands = 8

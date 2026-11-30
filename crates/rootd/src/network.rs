@@ -1,9 +1,10 @@
-//! The network booster: per-app link choice by connection marks and policy routing, with
+//! Network Center: per-app link choice by connection marks and policy routing, with
 //! counting and blocking. Everything it changes is noted first, so any start can undo it.
 use crate::apps::scan;
 use crate::ruleset::{render, Group, Lane, Links, LINK_MASK, MARK, MAX_APPS, TABLE};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use skysworthlabs_common::root::{AppUsage, Link, NetConfig, NetState};
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
@@ -12,7 +13,6 @@ use std::net::IpAddr;
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use strikelabs_common::root::{AppUsage, Link, NetConfig, NetState};
 
 /// Exists while anything may have been changed; holds the settings to put back.
 const SAVED: &str = "network.json";

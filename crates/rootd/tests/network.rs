@@ -1,13 +1,13 @@
-//! The network booster against a pretend machine: sensors, app groups, `nft` and `ip`.
+//! Network Center against a pretend machine: sensors, app groups, `nft` and `ip`.
+use skysworthlabs_common::root::{AppRule, Link, NetConfig, NetState};
+use skysworthlabs_rootd::apps::{app_id, scan};
+use skysworthlabs_rootd::network::{Network, Runner};
+use skysworthlabs_rootd::ruleset::{render, Group, Lane, Links};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use strikelabs_common::root::{AppRule, Link, NetConfig, NetState};
-use strikelabs_rootd::apps::{app_id, scan};
-use strikelabs_rootd::network::{Network, Runner};
-use strikelabs_rootd::ruleset::{render, Group, Lane, Links};
 
 /// The pretend kernel state that `nft` and `ip` act on.
 #[derive(Default)]
@@ -183,7 +183,7 @@ fn app_ids_come_from_group_names() {
         ("app-org.kde.konsole-22570.scope", Some("org.kde.konsole")),
         ("app-org.kde.konsole@9e7d.service", Some("org.kde.konsole")),
         (r"app-org.kde.kclockd\x2dautostart@autostart.service", Some("org.kde.kclockd-autostart")),
-        (r"app-strikelabs\x2dtoggle@229.service", Some("strikelabs-toggle")),
+        (r"app-skysworthlabs\x2dtoggle@229.service", Some("skysworthlabs-toggle")),
         ("app-flatpak-org.x.Y-12.scope", Some("org.x.Y")),
         ("dbus.service", None),
         ("app.slice", None),
@@ -213,7 +213,7 @@ fn the_ruleset_marks_counts_and_blocks() {
     ];
     let links = Links { ethernet: None, wifi: Some("wlan0".into()) };
     let text = render(&groups, &links);
-    assert!(text.starts_with("table inet strikelabs\ndelete table inet strikelabs\n"), "{text}");
+    assert!(text.starts_with("table inet skysworthlabs\ndelete table inet skysworthlabs\n"), "{text}");
     assert!(text.contains("counter up_1 {") && text.contains("counter down_2 {"));
     assert!(text.contains(r#"socket cgroupv2 level 2 "a/app-x@1.service" ct mark set 0x53000012"#));
     assert!(text.contains(r#"socket cgroupv2 level 2 "a/app-y@1.service" ct mark set 0x53000020"#));

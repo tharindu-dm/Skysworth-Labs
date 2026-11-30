@@ -1,12 +1,12 @@
+use skysworthlabs_daemon::data_path;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
-use strikelabs_daemon::data_path;
 
 fn base() -> PathBuf {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("strikelabs-paths-{}-{n}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("skysworthlabs-paths-{}-{n}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir
@@ -15,7 +15,7 @@ fn base() -> PathBuf {
 #[test]
 fn new_location_when_nothing_exists() {
     let base = base();
-    assert_eq!(data_path(&base, "backups"), base.join("strikelabs/backups"));
+    assert_eq!(data_path(&base, "backups"), base.join("skysworthlabs/backups"));
 }
 
 #[test]
@@ -29,8 +29,8 @@ fn old_location_while_only_it_exists() {
 fn new_location_wins_once_it_exists() {
     let base = base();
     fs::create_dir_all(base.join("localhub/backups")).unwrap();
-    fs::create_dir_all(base.join("strikelabs/backups")).unwrap();
-    assert_eq!(data_path(&base, "backups"), base.join("strikelabs/backups"));
+    fs::create_dir_all(base.join("skysworthlabs/backups")).unwrap();
+    assert_eq!(data_path(&base, "backups"), base.join("skysworthlabs/backups"));
 }
 
 #[test]
@@ -47,4 +47,12 @@ fn old_location_prefers_victuslabs_over_localhub() {
     fs::create_dir_all(base.join("localhub/backups")).unwrap();
     fs::create_dir_all(base.join("victuslabs/backups")).unwrap();
     assert_eq!(data_path(&base, "backups"), base.join("victuslabs/backups"));
+}
+
+#[test]
+fn old_location_prefers_strikelabs_over_older_names() {
+    let base = base();
+    fs::create_dir_all(base.join("victuslabs/backups")).unwrap();
+    fs::create_dir_all(base.join("strikelabs/backups")).unwrap();
+    assert_eq!(data_path(&base, "backups"), base.join("strikelabs/backups"));
 }

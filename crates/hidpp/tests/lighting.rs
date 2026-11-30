@@ -1,7 +1,7 @@
-use strikelabs_hidpp::device::Device;
-use strikelabs_hidpp::fake::FakeDevice;
-use strikelabs_hidpp::lighting::{self, Effect, Rgb};
-use strikelabs_hidpp::onboard;
+use skysworthlabs_hidpp::device::Device;
+use skysworthlabs_hidpp::fake::FakeDevice;
+use skysworthlabs_hidpp::lighting::{self, Effect, Rgb};
+use skysworthlabs_hidpp::onboard;
 
 const CYAN: Rgb = [0x00, 0xDC, 0xFF];
 

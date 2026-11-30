@@ -16,10 +16,27 @@
 </div>
 
 <style>
-  .segmented { display: flex; }
-  button { flex: 1 1 0; min-width: max-content; padding: 9px 12px; border-radius: 0; }
-  button + button { border-left: none; }
-  button:first-child { border-radius: var(--radius) 0 0 var(--radius); }
-  button:last-child { border-radius: 0 var(--radius) var(--radius) 0; }
-  button[aria-pressed="true"] { border-bottom: 2px solid var(--accent); color: var(--accent); }
+  .segmented {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
+    gap: 1px;
+    background: var(--line);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    overflow: hidden;
+  }
+  button {
+    min-width: 0;
+    padding: 9px 10px;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  button[aria-pressed="true"] {
+    box-shadow: inset 0 -2px 0 var(--accent);
+    color: var(--accent);
+  }
 </style>

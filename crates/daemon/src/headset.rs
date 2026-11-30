@@ -1,9 +1,10 @@
-//! Universal Bluetooth headset discovery & audio control via BlueZ + PipeWire/PulseAudio,
+//! Universal Bluetooth headset discovery & audio control via BlueZ (`zbus`) + PipeWire/PulseAudio,
 //! with Soundcore Space Q45 (A3040) RFCOMM ANC/state support layered on top.
+use crate::dbus;
+use skysworthlabs_common::{AmbientMode, HeadsetView};
+use skysworthlabs_soundcore::rfcomm::TransportError;
+use skysworthlabs_soundcore::{read_q45_snapshot, set_q45_ambient_mode, Error};
 use std::process::Command;
-use strikelabs_common::{AmbientMode, HeadsetView};
-use strikelabs_soundcore::rfcomm::TransportError;
-use strikelabs_soundcore::{read_q45_snapshot, set_q45_ambient_mode, Error};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct FoundHeadset {
@@ -23,8 +24,8 @@ pub struct SinkInfo {
 }
 
 pub fn is_soundcore_q45(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
-    lower.contains("space q45") || lower.contains("q45")
+    let reg = skysworthlabs_registry::Registry::load(None);
+    reg.lookup_bt_name(name).is_some_and(|d| d.device.protocol == "soundcore_rfcomm")
 }
 
 pub fn read_headset() -> HeadsetView {
@@ -117,7 +118,7 @@ pub fn set_mute(muted: bool) -> Result<HeadsetView, String> {
 fn describe_error(err: &Error) -> String {
     match err {
         Error::Transport(TransportError::Busy) => {
-            "RFCOMM channel 15 is busy — close the Soundcore app on your phone to control from Strike Labs."
+            "RFCOMM channel 15 is busy — close the Soundcore app on your phone to control from Skysworth Labs."
                 .into()
         }
         other => other.to_string(),
@@ -125,28 +126,19 @@ fn describe_error(err: &Error) -> String {
 }
 
 fn find_headset() -> Option<FoundHeadset> {
-    let all = Command::new("timeout").args(["3", "bluetoothctl", "devices"]).output().ok()?;
-    if !all.status.success() {
-        return None;
-    }
-    let connected_out = Command::new("timeout")
-        .args(["3", "bluetoothctl", "devices", "Connected"])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-        .unwrap_or_default();
-    let all_text = String::from_utf8_lossy(&all.stdout);
-    let candidates = parse_device_list(&all_text, &connected_out);
-    // Prefer connected audio headsets; fall back to the first paired audio headset.
+    let devices = dbus::list_bluez_devices();
     let mut fallback = None;
-    for (mac, name, connected) in candidates {
-        let info = bluetoothctl_info(&mac).unwrap_or_default();
-        if !is_audio_headset(&info, &name) {
+    for dev in devices {
+        if !is_audio_headset_props(dev.icon.as_deref(), &dev.uuids, &dev.name) {
             continue;
         }
-        let found = FoundHeadset { mac, name, connected, battery_pct: parse_bluez_battery(&info) };
-        if connected {
+        let found = FoundHeadset {
+            mac: dev.mac,
+            name: dev.name,
+            connected: dev.connected,
+            battery_pct: dev.battery_pct,
+        };
+        if found.connected {
             return Some(found);
         }
         if fallback.is_none() {
@@ -156,63 +148,38 @@ fn find_headset() -> Option<FoundHeadset> {
     fallback
 }
 
-fn bluetoothctl_info(mac: &str) -> Option<String> {
-    let out = Command::new("timeout").args(["3", "bluetoothctl", "info", mac]).output().ok()?;
-    if !out.status.success() {
-        return None;
+fn is_audio_headset_props(icon: Option<&str>, uuids: &[String], name: &str) -> bool {
+    if is_soundcore_q45(name) {
+        return true;
     }
-    Some(String::from_utf8_lossy(&out.stdout).into_owned())
+    if matches!(icon, Some("phone" | "computer" | "input-mouse" | "input-keyboard" | "input-gaming")) {
+        return false;
+    }
+    if matches!(icon, Some("audio-headset" | "audio-headphones" | "audio-card")) {
+        return true;
+    }
+    uuids.iter().any(|u| {
+        let lower = u.to_ascii_lowercase();
+        lower.contains("0000110b") || lower.contains("00001108") || lower.contains("0000111e")
+    })
 }
 
-fn parse_device_list(all: &str, connected: &str) -> Vec<(String, String, bool)> {
-    let mut list = Vec::new();
-    for line in all.lines() {
-        let Some(rest) = line.strip_prefix("Device ") else { continue };
-        let Some((mac, name)) = rest.split_once(' ') else { continue };
-        let is_conn = connected.lines().any(|c| c.contains(mac));
-        list.push((mac.to_string(), name.trim().to_string(), is_conn));
-    }
-    // Check connected devices before disconnected ones.
-    list.sort_by_key(|(_, _, conn)| !*conn);
-    list
-}
-
-/// True if `bluetoothctl info` indicates an audio headset/headphones (and not a phone/PC).
+/// True if `bluetoothctl info` indicates an audio headset/headphones (kept for unit-test compatibility).
 pub fn is_audio_headset(info: &str, name: &str) -> bool {
     if is_soundcore_q45(name) {
         return true;
     }
-    let mut icon = "";
-    let mut has_audio_uuid = false;
+    let mut icon = None;
+    let mut uuids = Vec::new();
     for line in info.lines() {
         let t = line.trim();
         if let Some(val) = t.strip_prefix("Icon:") {
-            icon = val.trim();
-        } else if t.starts_with("UUID:")
-            && (t.contains("0000110b") || t.contains("00001108") || t.contains("0000111e"))
-        {
-            has_audio_uuid = true;
+            icon = Some(val.trim());
+        } else if t.starts_with("UUID:") {
+            uuids.push(t.to_string());
         }
     }
-    if matches!(icon, "phone" | "computer" | "input-mouse" | "input-keyboard" | "input-gaming") {
-        return false;
-    }
-    matches!(icon, "audio-headset" | "audio-headphones" | "audio-card") || has_audio_uuid
-}
-
-fn parse_bluez_battery(info: &str) -> Option<u8> {
-    for line in info.lines() {
-        let trimmed = line.trim();
-        if let Some(rest) = trimmed.strip_prefix("Battery Percentage:") {
-            // Format: "0x46 (70)"
-            if let (Some(l), Some(r)) = (rest.find('('), rest.find(')')) {
-                if let Ok(pct) = rest[l + 1..r].parse::<u8>() {
-                    return Some(pct);
-                }
-            }
-        }
-    }
-    None
+    is_audio_headset_props(icon, &uuids, name)
 }
 
 fn read_pactl_sink(mac: &str) -> Option<SinkInfo> {
@@ -268,20 +235,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn prefers_connected_device_and_identifies_headsets() {
-        let all = "Device AA:BB:CC:DD:EE:01 Test Phone\nDevice AA:BB:CC:DD:EE:02 soundcore Space Q45\n";
-        let conn = "Device AA:BB:CC:DD:EE:02 soundcore Space Q45\n";
-        let list = parse_device_list(all, conn);
-        assert_eq!(list[0].0, "AA:BB:CC:DD:EE:02");
-        assert!(list[0].2);
+    fn identifies_headsets_and_excludes_phones() {
         assert!(!is_audio_headset("\tIcon: phone\n\tUUID: Audio Sink (0000110b)\n", "Test Phone"));
         assert!(is_audio_headset("\tIcon: audio-headphones\n\tUUID: Audio Sink (0000110b)\n", "WH-1000XM5"));
-    }
-
-    #[test]
-    fn parses_bluez_battery_percentage() {
-        let info = "\tConnected: yes\n\tBattery Percentage: 0x46 (70)\n";
-        assert_eq!(parse_bluez_battery(info), Some(70));
+        assert!(is_audio_headset_props(
+            Some("audio-headset"),
+            &["0000110b-0000-1000-8000-00805f9b34fb".into()],
+            "Headphones"
+        ));
     }
 
     #[test]

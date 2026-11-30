@@ -1,28 +1,28 @@
-//! `strikelabs`: read-only inspection, backup and traffic recording.
+//! `skysworthlabs`: read-only inspection, backup and traffic recording.
 use serde_json::{json, Value};
+use skysworthlabs_common::root::FanMode;
+use skysworthlabs_common::{call, AmbientMode, Command, PerfMode, Response};
+use skysworthlabs_daemon::data_path;
+use skysworthlabs_hidpp::backup;
+use skysworthlabs_hidpp::device::Device;
+use skysworthlabs_hidpp::hidraw::{self, DeviceNode, Hidraw};
+use skysworthlabs_hidpp::transport::{Recording, Transport};
+use skysworthlabs_hidpp::{dpi, onboard, rate};
 use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
-use strikelabs_common::root::FanMode;
-use strikelabs_common::{call, AmbientMode, Command, PerfMode, Response};
-use strikelabs_daemon::data_path;
-use strikelabs_hidpp::backup;
-use strikelabs_hidpp::device::Device;
-use strikelabs_hidpp::hidraw::{self, DeviceNode, Hidraw};
-use strikelabs_hidpp::transport::{Recording, Transport};
-use strikelabs_hidpp::{dpi, onboard, rate};
 
-const USAGE: &str = "usage: strikelabs <command>
+const USAGE: &str = "usage: skysworthlabs <command>
   info               show both devices and their current settings (JSON)
   backup [dir]       copy onboard memory and settings from connected devices
   restore <dir>      write a device backup back to the matching device
   record <file>      like info, and save the raw device traffic
   root-status        check the root service, through the user service
-  performance [cool|balanced|performance]
-                     show laptop readings, or change the mode
+  performance [cool|balanced|performance|powersave]
+                     show system readings, or change the mode
   fan <auto|max>     hand the fans to the firmware, or run them at full speed
-  network [on|off]   show the network booster, or turn it on or off
+  network [on|off]   show Network Center, or turn it on or off
   vitals             show CPU, GPU, memory, drive health, and top processes (JSON)
   gear               show connected USB tree, displays, drives, Bluetooth, and input (JSON)
   headset [ambient <anc|transparency|normal>]
@@ -48,11 +48,12 @@ fn main() -> ExitCode {
         ["performance", "cool"] => performance(Command::SetMode { mode: PerfMode::Cool }),
         ["performance", "balanced"] => performance(Command::SetMode { mode: PerfMode::Balanced }),
         ["performance", "performance"] => performance(Command::SetMode { mode: PerfMode::Performance }),
+        ["performance", "powersave"] => performance(Command::SetMode { mode: PerfMode::Powersave }),
         ["fan", "auto"] => performance(Command::SetFan { mode: FanMode::Auto }),
         ["fan", "max"] => performance(Command::SetFan { mode: FanMode::Max }),
         ["network"] => network(Command::Network),
-        ["network", "on"] => network(Command::SetBooster { enabled: true }),
-        ["network", "off"] => network(Command::SetBooster { enabled: false }),
+        ["network", "on"] => network(Command::SetCenter { enabled: true }),
+        ["network", "off"] => network(Command::SetCenter { enabled: false }),
         ["vitals"] => vitals(),
         ["gear"] => gear(),
         ["overclock"] => overclock(),
@@ -86,9 +87,9 @@ fn ask(command: Command) -> Result<Response> {
     use std::io::ErrorKind;
     Ok(call(command).map_err(|e| match e.kind() {
         ErrorKind::NotFound | ErrorKind::ConnectionRefused => {
-            "The Strike Labs service is not running. Run ./install.".to_string()
+            "The Skysworth Labs service is not running. Run ./install.".to_string()
         }
-        _ => format!("Could not talk to the Strike Labs service: {e}"),
+        _ => format!("Could not talk to the Skysworth Labs service: {e}"),
     })?)
 }
 

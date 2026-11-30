@@ -1,7 +1,7 @@
-//! The nftables table of the network booster, as text.
+//! The nftables table of Network Center, as text.
 use std::fmt::Write;
 
-pub const TABLE: &str = "strikelabs";
+pub const TABLE: &str = "skysworthlabs";
 /// Top byte of every connection mark set here; the next bits hold the app, the last four the link.
 pub const MARK: u32 = 0x5300_0000;
 pub const LINK_MASK: u32 = 0xff00_000f;

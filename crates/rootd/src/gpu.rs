@@ -1,13 +1,14 @@
 //! Root-level NVIDIA GPU tuning via dynamic loading of `libnvidia-ml.so.1`.
+use skysworthlabs_common::GpuTuning;
 use std::ffi::{c_char, c_int, c_uint, c_void, CStr};
 use std::ptr;
-use strikelabs_common::GpuTuning;
 
 const CORE_OFFSET_MIN: i32 = -250;
 const CORE_OFFSET_MAX: i32 = 250;
 const MEM_OFFSET_MIN: i32 = -500;
 const MEM_OFFSET_MAX: i32 = 1000;
 const MIN_POWER_W: u32 = 25;
+const GPU_STATE_FILE: &str = "gpu.json";
 
 type NvmlReturn = c_uint;
 type NvmlDevice = *mut c_void;
@@ -89,7 +90,7 @@ pub fn clamp_tuning(
         .unwrap_or((CORE_OFFSET_MIN, CORE_OFFSET_MAX));
     let (p_min, p_max) = power_bounds_w
         .map(|(lo, hi)| (lo.max(MIN_POWER_W), hi.max(MIN_POWER_W)))
-        .unwrap_or((MIN_POWER_W, 75));
+        .unwrap_or((MIN_POWER_W, 350));
     let clk_hi = max_clock_mhz.unwrap_or(2500);
 
     let (locked_core_min_mhz, locked_core_max_mhz) =
@@ -122,6 +123,25 @@ pub fn clamp_tuning(
         locked_mem_max_mhz,
         persistence: tuning.persistence,
     }
+}
+
+pub fn apply_tracked(tuning: &GpuTuning, run: &std::path::Path) -> Result<(), String> {
+    let marker = run.join(GPU_STATE_FILE);
+    let part = marker.with_extension("part");
+    let _ = std::fs::write(&part, b"{\"active\":true}\n").and_then(|()| std::fs::rename(&part, &marker));
+    apply(tuning)
+}
+
+pub fn reset_if_applied(run: &std::path::Path) -> Result<(), String> {
+    let marker = run.join(GPU_STATE_FILE);
+    if !marker.exists() {
+        return Ok(());
+    }
+    let res = reset();
+    if res.is_ok() {
+        let _ = std::fs::remove_file(&marker);
+    }
+    res
 }
 
 pub fn apply(tuning: &GpuTuning) -> Result<(), String> {

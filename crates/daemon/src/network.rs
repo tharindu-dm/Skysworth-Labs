@@ -1,12 +1,12 @@
-//! The network booster's choices: kept here, applied by the root service.
+//! Network Center's choices: kept here, applied by the root service.
 use crate::root_client;
+use skysworthlabs_common::root::{AppRule, Link, NetConfig, NetState, RootCommand, RootResponse};
+use skysworthlabs_common::NetworkView;
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
-use strikelabs_common::root::{AppRule, Link, NetConfig, NetState, RootCommand, RootResponse};
-use strikelabs_common::NetworkView;
 
-pub struct Booster {
+pub struct Center {
     saved: PathBuf,
     root: PathBuf,
     /// Data folders holding desktop files, nearest first.
@@ -17,7 +17,7 @@ pub struct Booster {
     failed: Option<String>,
 }
 
-impl Booster {
+impl Center {
     pub fn new(saved: PathBuf, root: PathBuf, data: Vec<PathBuf>) -> Self {
         let config = match fs::read(&saved) {
             Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
@@ -43,8 +43,8 @@ impl Booster {
         };
         // Saved as on but not running must never look like it works.
         if let Some(state) = state.as_mut().filter(|s| self.config.enabled && !s.enabled) {
-            let why = self.failed.as_ref().map(|e| format!("The booster is not running: {e}"));
-            state.error = why.or(Some("The booster is not running yet; trying again.".into()));
+            let why = self.failed.as_ref().map(|e| format!("Network Center is not running: {e}"));
+            state.error = why.or(Some("Network Center is not running yet; trying again.".into()));
         }
         let running = state.iter().flat_map(|s| &s.apps).map(|a| &a.id);
         let ids: Vec<String> = running.chain(self.config.apps.keys()).cloned().collect();

@@ -11,6 +11,10 @@ describe("performance", () => {
       { label: "Fan 2", value: "2722 RPM" },
       { label: "Power limit", value: "25 W" },
     ]);
+    expect(readings({ ...full, fans_rpm: [3199, 2722] }, "F")[0]).toEqual({
+      label: "Processor",
+      value: "160 °F",
+    });
   });
 
   it("says when a reading is not available instead of showing zero", () => {

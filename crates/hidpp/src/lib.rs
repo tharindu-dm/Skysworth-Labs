@@ -1,5 +1,6 @@
-//! Minimal HID++ 2.0 client for the two devices Strike Labs supports.
+//! Minimal HID++ 2.0 client for the two devices Skysworth Labs supports.
 pub mod backup;
+pub mod battery;
 pub mod crc;
 pub mod device;
 pub mod dpi;

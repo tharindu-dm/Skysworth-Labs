@@ -3,7 +3,7 @@
 ## Transport
 - G502 Hero vendor interface: usage page 0xFF00, reports 0x10 and 0x11.
 - G512 Carbon vendor interface: usage page 0xFF43, reports 0x11 and 0x12 (no 0x10).
-- Strike Labs therefore always sends 20-byte report 0x11, device index 0xFF.
+- Skysworth Labs therefore always sends 20-byte report 0x11, device index 0xFF.
 - Byte 3 is `function << 4 | software id` (we use 0x0B). Errors reply with feature
   index 0xFF, then the request's feature index, tag and error code.
 
@@ -23,7 +23,7 @@ Layouts were read from Solaar's `logitech_receiver` and confirmed against both d
 
 ## Writing (verified on the real mouse)
 Function 6 starts (sector, offset 0, length), function 7 sends 16-byte chunks, function 8 ends.
-Strike Labs refuses data with a bad size or CRC, skips identical data, and reads back to compare.
+Skysworth Labs refuses data with a bad size or CRC, skips identical data, and reads back to compare.
 Function 1 sets onboard (1) or host (2) mode; function 3 selects the active profile.
 
 ## Lighting
@@ -34,7 +34,7 @@ Function 1 sets onboard (1) or host (2) mode; function 3 selects the active prof
   (ID at bytes 2..4), function 3 `zone, effect index, ten parameters, storage=0`.
 - 0x8080 per-key (G512): function 3 in a 64-byte report: `0, 0x01, 0, count, (HID usage, r, g, b)`
   up to 14 keys, then function 5 commits. The keyboard acknowledges both. Source: g810-led.
-- Keyboard lighting is volatile. The service stores it in `~/.config/strikelabs/keyboard.json`.
+- Keyboard lighting is volatile. The service stores it in `~/.config/skysworthlabs/keyboard.json`.
 - Fn on the G512 has the right-Super light address, 0xE7.
 - Live mouse lighting: 0x8070 function 8 `1` takes control and `0` releases it; reselecting
   the active profile then reloads its stored lighting. Both devices accept live changes.

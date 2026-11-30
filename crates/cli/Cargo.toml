@@ -1,17 +1,17 @@
 [package]
-name = "strikelabs-cli"
-description = "Command-line interface for Strike Labs"
+name = "skysworthlabs-cli"
+description = "Command-line interface for Skysworth Labs"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "strikelabs"
+name = "skysworthlabs"
 path = "src/main.rs"
 
 [dependencies]
-strikelabs-hidpp = { path = "../hidpp" }
-strikelabs-daemon = { path = "../daemon" }
-strikelabs-common = { path = "../common" }
+skysworthlabs-hidpp = { path = "../hidpp" }
+skysworthlabs-daemon = { path = "../daemon" }
+skysworthlabs-common = { path = "../common" }
 serde_json = "1"

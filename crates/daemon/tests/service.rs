@@ -1,14 +1,14 @@
+use skysworthlabs_common::{Command, Effect, KeyboardLighting, ProfileSettings, Response, State};
+use skysworthlabs_daemon::{handle_line, Service};
+use skysworthlabs_hidpp::fake::{FakeDevice, KeyboardLog};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use strikelabs_common::{Command, Effect, KeyboardLighting, ProfileSettings, Response, State};
-use strikelabs_daemon::{handle_line, Service};
-use strikelabs_hidpp::fake::{FakeDevice, KeyboardLog};
 
 fn temp_dir() -> PathBuf {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("strikelabsd-test-{}-{n}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("skysworthlabsd-test-{}-{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     dir
 }
@@ -209,8 +209,8 @@ fn lighting_messages_decode_from_json() {
 }
 
 mod watcher {
+    use skysworthlabs_daemon::Watcher;
     use std::time::Duration;
-    use strikelabs_daemon::Watcher;
 
     const TICK: Duration = Duration::from_secs(2);
 

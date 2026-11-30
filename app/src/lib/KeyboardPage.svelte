@@ -101,10 +101,10 @@
 </div>
 
 <style>
-  .page { flex: 1; display: grid; grid-template-columns: 56px 330px 1fr; min-height: 0; padding: 0 0 12px 4px; }
+  .page { flex: 1; display: grid; grid-template-columns: 56px minmax(260px, 330px) minmax(0, 1fr); min-height: 0; padding: 0 0 12px 4px; }
   nav { display: flex; flex-direction: column; background: var(--panel); border-radius: 8px 0 0 8px; align-self: start; }
   nav button { height: 56px; border: none; border-radius: 0; display: grid; place-items: center; background: var(--accent); color: #1a0800; }
-  aside { display: flex; flex-direction: column; min-height: 0; background: var(--panel); border-left: 1px solid #000; border-radius: 0 8px 8px 0; padding: 16px 18px; }
+  aside { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--panel); border-left: 1px solid #000; border-radius: 0 8px 8px 0; padding: 16px 18px; }
   h2 { margin: 0 0 10px; font-size: 22px; font-weight: 600; }
   .tabs { display: flex; gap: 6px; }
   .tabs button { flex: 1; }
@@ -115,8 +115,14 @@
   footer .primary { flex: 1; }
   section { min-width: 0; overflow-y: auto; padding: 0 24px; display: flex; flex-direction: column; align-items: center; }
   section :global(svg) { max-width: 900px; flex: none; }
-  h1 { margin: 4px 0 40px; font-size: 20px; text-align: center; }
-  h3 { margin: 32px 0 10px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--dim); }
+  h1 { margin: 4px 0 24px; font-size: 20px; text-align: center; }
+  h3 { margin: 24px 0 10px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--dim); }
   .groups { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
   .groups button { background: none; border-color: transparent; font-weight: 700; text-transform: uppercase; font-size: 12px; }
+  @media (max-width: 960px) {
+    .page { grid-template-columns: 56px minmax(0, 1fr); grid-template-rows: auto auto; gap: 12px 0; padding: 0 12px 16px; }
+    nav { grid-row: 1; grid-column: 1; }
+    aside { grid-row: 1; grid-column: 2; }
+    section { grid-row: 2; grid-column: 1 / -1; padding: 8px 0 0; }
+  }
 </style>

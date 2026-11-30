@@ -34,15 +34,15 @@ fn token() -> Option<String> {
 
 impl ksni::Tray for Hub {
     fn id(&self) -> String {
-        "strikelabs".into()
+        "skysworthlabs".into()
     }
 
     fn title(&self) -> String {
-        "Strike Labs".into()
+        "Skysworth Labs".into()
     }
 
     fn icon_name(&self) -> String {
-        "strikelabs".into()
+        "skysworthlabs".into()
     }
 
     fn activate(&mut self, _x: i32, _y: i32) {
@@ -52,7 +52,7 @@ impl ksni::Tray for Hub {
     fn menu(&self) -> Vec<MenuItem<Self>> {
         vec![
             StandardItem {
-                label: "Open Strike Labs".into(),
+                label: "Open Skysworth Labs".into(),
                 activate: Box::new(|hub: &mut Self| (hub.send)(Event::Window(Request::Show(token())))),
                 ..Default::default()
             }

@@ -1,6 +1,6 @@
 # Fan driver patch (optional, experimental)
 
-Strike Labs does not need this. Without it, the fan buttons use the kernel's standard `hwmon` control where the laptop offers one.
+Skysworth Labs does not need this. Without it, the fan buttons use the kernel's standard `hwmon` control where the laptop offers one.
 
 > **Warning.** This replaces a kernel module and has been tried on **one** laptop (HP Victus 15, board 8A4F). Firmware differs between boards. A fan setting that sticks may need a full power-off to clear. Use it at your own risk.
 

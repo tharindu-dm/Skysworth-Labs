@@ -67,7 +67,7 @@ pub fn restore<T: Transport>(
         if data.len() != usize::from(description.sector_size) {
             return Err(Error::Protocol("a backup file has the wrong size"));
         }
-        // Never-used sectors fail the checksum; Strike Labs never writes them.
+        // Never-used sectors fail the checksum; Skysworth Labs never writes them.
         if onboard::crc_ok(&data) {
             sectors.push((number, data));
         }

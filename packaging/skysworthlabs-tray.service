@@ -1,0 +1,12 @@
+[Unit]
+Description=Skysworth Labs lightweight system tray
+After=graphical-session.target skysworthlabsd.service
+Wants=skysworthlabsd.service
+
+[Service]
+ExecStart=%h/.local/bin/skysworthlabs-tray
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

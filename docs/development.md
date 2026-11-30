@@ -3,10 +3,10 @@
 ## Quick Commands
 
 ```sh
-./dev                  # Run strikelabsd + Tauri dev app (pauses installed user service)
+./dev                  # Run skysworthlabsd + Tauri dev app (pauses installed user service)
 ./check                # Run formatting, clippy, Rust tests, frontend typecheck/tests/build, and packaging tests
 ./install              # Release build + install user binaries, desktop entry, icons, and systemd user service
-sudo ./install-root    # Install strikelabs-rootd binary, systemd units, and udev rules (packaging/70-strikelabs.rules)
+sudo ./install-root    # Install skysworthlabs-rootd binary, systemd units, and udev rules (packaging/70-skysworthlabs.rules)
 ./uninstall            # Remove user binaries, desktop entry, and systemd user service
 sudo ./uninstall-root  # Remove rootd service and udev rules
 ```
@@ -25,7 +25,7 @@ sh packaging/test-icons.sh
 
 ## Icons & Branding
 
-- Source SVGs live in `packaging/icons/strikelabs.svg` (512×512 app icon) and `app/src/lib/mark.svg` (sidebar header mark). Both must share the same `<path d="...">` shapes (enforced by `packaging/test-icons.sh`).
+- Source SVGs live in `packaging/icons/skysworthlabs.svg` (512×512 app icon) and `app/src/lib/mark.svg` (sidebar header mark). Both must share the same `<path d="...">` shapes (enforced by `packaging/test-icons.sh`).
 - Regenerate PNG icon sizes (`16`–`512` px) and `app/src-tauri/icons/icon.png` with:
   ```sh
   sh packaging/make-icons.sh

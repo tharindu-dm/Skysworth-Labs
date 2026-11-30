@@ -7,7 +7,7 @@ body:
     id: summary
     attributes:
       label: Summary
-      description: Describe the feature or hardware you would like Strike Labs to support.
+      description: Describe the feature or hardware you would like Skysworth Labs to support.
     validations:
       required: true
   - type: textarea
@@ -18,7 +18,7 @@ body:
       placeholder: |
         - Device: e.g. Logitech G Pro X Superlight
         - USB ID: e.g. 046d:c094
-        - Output of `strikelabs info` (redacting unit_id)
+        - Output of `skysworthlabs info` (redacting unit_id)
   - type: textarea
     id: context
     attributes:

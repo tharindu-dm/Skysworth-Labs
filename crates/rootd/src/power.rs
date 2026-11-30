@@ -1,13 +1,14 @@
 //! Max fan and the cool power limit. What was there before is saved, so any later start can put it back.
 use crate::restore_fans;
 use serde::{Deserialize, Serialize};
+use skysworthlabs_common::root::{FanMode, COOL_LONG_UW, COOL_SHORT_UW};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use strikelabs_common::root::{FanMode, COOL_LONG_UW, COOL_SHORT_UW};
 
 const ZONE: &str = "class/powercap/intel-rapl:0";
 const SAVED: &str = "power.json";
+pub const FAN_CHIPS: &[&str] = &["hp", "asus-nb-wmi", "thinkpad", "dell_smm", "acer", "lenovo_legion"];
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 struct Limits {
@@ -149,10 +150,12 @@ impl Power {
         let mut found = false;
         for entry in fs::read_dir(self.sys.join("class/hwmon")).into_iter().flatten().flatten() {
             let name = fs::read_to_string(entry.path().join("name")).unwrap_or_default();
-            if name.trim() == "hp" {
+            if FAN_CHIPS.contains(&name.trim()) {
                 let path = entry.path().join("pwm1_enable");
-                fs::write(&path, "0").map_err(|e| context(&path, e))?;
-                found = true;
+                if path.exists() {
+                    fs::write(&path, "0").map_err(|e| context(&path, e))?;
+                    found = true;
+                }
             }
         }
         self.need_fan(found)

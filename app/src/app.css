@@ -24,6 +24,12 @@
 body { margin: 0; background: var(--bg); color: var(--text); }
 h1, h2, h3, h4 { font-family: var(--font-display); letter-spacing: 0.01em; }
 #app { display: grid; grid-template-columns: 208px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); height: 100vh; }
+@media (max-width: 900px) {
+  #app { grid-template-columns: 168px minmax(0, 1fr); }
+}
+@media (max-width: 720px) {
+  #app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+}
 button, input { font: inherit; color: inherit; }
 input[type="range"] { margin-inline: 0; }
 button {

@@ -12,7 +12,7 @@ number() { case $1 in '' | *[!0-9]*) return 1 ;; esac }
 
 dest=${DESTDIR:-}
 # Only a test folder may be filled without root, or from another binary.
-binary=target/release/strikelabs-rootd
+binary=target/release/skysworthlabs-rootd
 owner="-o root -g root"
 if [ -n "$dest" ]; then
 	binary=${ROOTD_BIN:-$binary}
@@ -24,39 +24,42 @@ number "${SUDO_UID:-}" && number "${SUDO_GID:-}" || die "run with sudo from your
 [ "$SUDO_UID" != 0 ] || die "run with sudo from your own account, not as root"
 [ -f "$binary" ] && [ -x "$binary" ] || die "$binary is not built: run ./install first (without sudo)"
 
-lib="$dest/usr/local/lib/strikelabs"
-etc="$dest/etc/strikelabs"
+lib="$dest/usr/local/lib/skysworthlabs"
+etc="$dest/etc/skysworthlabs"
 units="$dest/etc/systemd/system"
 rules="$dest/etc/udev/rules.d"
 # $owner is either empty or two options, so it is deliberately unquoted.
 install -d $owner -m755 "$lib" "$etc" "$units" "$rules"
-install $owner -m755 "$binary" "$lib/strikelabs-rootd"
+install $owner -m755 "$binary" "$lib/skysworthlabs-rootd"
 printf '{"allowed_uid": %s}\n' "$SUDO_UID" >"$etc/rootd.json"
 chmod 644 "$etc/rootd.json"
-install $owner -m644 packaging/strikelabs-rootd.service "$units/strikelabs-rootd.service"
-sed "s/@GROUP@/$SUDO_GID/" packaging/strikelabs-rootd.socket >"$units/strikelabs-rootd.socket"
-chmod 644 "$units/strikelabs-rootd.socket"
-install $owner -m644 packaging/70-strikelabs.rules "$rules/70-strikelabs.rules"
+install $owner -m644 packaging/skysworthlabs-rootd.service "$units/skysworthlabs-rootd.service"
+sed "s/@GROUP@/$SUDO_GID/" packaging/skysworthlabs-rootd.socket >"$units/skysworthlabs-rootd.socket"
+chmod 644 "$units/skysworthlabs-rootd.socket"
+install $owner -m644 packaging/70-skysworthlabs.rules "$rules/70-skysworthlabs.rules"
 
-# The project's earlier names. The old root service hands the laptop back before
+# The project's earlier names. An old root service hands the laptop back before
 # its files go. The parked fan driver in /var/lib/victuslabs stays.
-old="$dest/usr/local/lib/victuslabs/victuslabs-rootd"
-if [ -x "$old" ]; then
-	if [ -z "$dest" ]; then
-		# The socket first, so nothing can start the service again.
-		systemctl disable -q --now victuslabs-rootd.socket ||
-			echo "install-root: could not disable the old socket" >&2
-		systemctl stop victuslabs-rootd.service ||
-			echo "install-root: could not stop the old service" >&2
+for name in strikelabs victuslabs; do
+	old="$dest/usr/local/lib/$name/$name-rootd"
+	if [ -x "$old" ]; then
+		if [ -z "$dest" ]; then
+			# The socket first, so nothing can start the service again.
+			systemctl disable -q --now "$name-rootd.socket" ||
+				echo "install-root: could not disable the old $name socket" >&2
+			systemctl stop "$name-rootd.service" ||
+				echo "install-root: could not stop the old $name service" >&2
+		fi
+		"$old" --restore --teardown ||
+			echo "install-root: restoring failed in the old $name service; reboot if the fans stay fixed" >&2
 	fi
-	"$old" --restore --teardown ||
-		echo "install-root: restoring failed in the old service; reboot if the fans stay fixed" >&2
-fi
-rm -f "$old" "$dest/etc/victuslabs/rootd.json" "$units/victuslabs-rootd.service" \
-	"$units/victuslabs-rootd.socket" "$rules/70-victuslabs.rules" "$rules/70-localhub.rules"
-for dir in "$dest/usr/local/lib/victuslabs" "$dest/etc/victuslabs"; do
-	[ ! -d "$dir" ] || rmdir "$dir" || echo "install-root: $dir holds other files; left in place" >&2
+	rm -f "$old" "$dest/etc/$name/rootd.json" "$units/$name-rootd.service" \
+		"$units/$name-rootd.socket" "$rules/70-$name.rules"
+	for dir in "$dest/usr/local/lib/$name" "$dest/etc/$name"; do
+		[ ! -d "$dir" ] || rmdir "$dir" || echo "install-root: $dir holds other files; left in place" >&2
+	done
 done
+rm -f "$rules/70-localhub.rules"
 
 if [ -z "$dest" ]; then
 	udevadm control --reload
@@ -64,8 +67,8 @@ if [ -z "$dest" ]; then
 	systemctl daemon-reload
 	# A running service blocks restarting its socket, so stop it first, together with
 	# the socket so that nothing starts it again in between.
-	systemctl stop strikelabs-rootd.socket strikelabs-rootd.service
-	systemctl enable -q strikelabs-rootd.socket
-	systemctl restart strikelabs-rootd.socket
+	systemctl stop skysworthlabs-rootd.socket skysworthlabs-rootd.service
+	systemctl enable -q skysworthlabs-rootd.socket
+	systemctl restart skysworthlabs-rootd.socket
 fi
-echo "Root service installed for user $SUDO_UID. Check it with: strikelabs root-status"
+echo "Root service installed for user $SUDO_UID. Check it with: skysworthlabs root-status"

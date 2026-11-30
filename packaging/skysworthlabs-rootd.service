@@ -1,0 +1,17 @@
+[Unit]
+Description=Skysworth Labs root service (laptop controls)
+Requires=skysworthlabs-rootd.socket
+After=skysworthlabs-rootd.socket
+
+[Service]
+ExecStartPre=/usr/local/lib/skysworthlabs/skysworthlabs-rootd --restore --teardown
+ExecStart=/usr/local/lib/skysworthlabs/skysworthlabs-rootd
+ExecStopPost=/usr/local/lib/skysworthlabs/skysworthlabs-rootd --restore --teardown
+Restart=on-failure
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+# Saved originals; the rest of the file system stays read-only (/sys and /proc excepted).
+ReadWritePaths=/run/skysworthlabs
+PrivateTmp=yes
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_SYS_RAWIO CAP_SYS_ADMIN

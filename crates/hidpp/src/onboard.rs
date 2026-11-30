@@ -129,7 +129,7 @@ impl Profile {
     }
 }
 
-/// The profile fields Strike Labs edits.
+/// The profile fields Skysworth Labs edits.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ProfileSettings {
     pub report_rate_ms: u8,

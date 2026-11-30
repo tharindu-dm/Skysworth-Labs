@@ -5,6 +5,7 @@
   import { defaultTuning, offsetBounds, pcieLabel } from "./overclock";
   import type { GpuTuning, OverclockCommand, OverclockView } from "./types";
   import { watch } from "./watch";
+  import Untested from "../ui/Untested.svelte";
 
   let now = $state<OverclockView | null>(null);
   let error = $state<string | null>(null);
@@ -52,6 +53,7 @@
   });
 </script>
 
+<Untested>GPU tuning has not been tested on hardware. Applying or resetting these settings may fail or make the GPU unstable.</Untested>
 {#if error}<p class="banner" role="alert">{error}</p>{/if}
 {#if !now}
   {#if !error}<p class="empty">Reading GPU and CPU limits…</p>{/if}
@@ -151,21 +153,21 @@
 {/if}
 
 <style>
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; padding: 0 24px 24px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 14px; padding: 0 24px 24px; }
   .wide { grid-column: 1 / -1; }
   h2 { margin: 0 0 12px; font-size: 15px; }
-  dl { display: flex; flex-wrap: wrap; gap: 28px; margin: 0; }
+  dl { display: flex; flex-wrap: wrap; gap: 16px 28px; margin: 0; }
   dt { font-size: 12px; color: var(--dim); }
   dd { margin: 0; font-size: 20px; }
   .unit { font-size: 13px; color: var(--dim); }
   .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
-  .row { display: flex; justify-content: space-between; }
+  .row { display: flex; justify-content: space-between; gap: 8px; }
   .check { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; cursor: pointer; }
-  .pair { display: flex; gap: 12px; margin: 0 0 12px 24px; }
+  .pair { display: flex; flex-wrap: wrap; gap: 12px; margin: 0 0 12px 24px; }
   .pair label { display: flex; flex-direction: column; font-size: 12px; color: var(--dim); gap: 4px; }
-  .pair input { width: 100px; background: var(--surface-1); border: 1px solid var(--line); border-radius: var(--radius); padding: 4px 8px; }
-  .actions { display: flex; gap: 10px; margin-top: 16px; }
-  .unsupported { display: flex; align-items: center; gap: 10px; margin-top: 12px; color: var(--dim); font-size: 13px; }
+  .pair input { width: 100px; max-width: 100%; background: var(--surface-1); border: 1px solid var(--line); border-radius: var(--radius); padding: 4px 8px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+  .unsupported { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; color: var(--dim); font-size: 13px; }
   .tag { font-size: 11px; padding: 2px 7px; border-radius: var(--radius); background: var(--surface-1); border: 1px solid var(--line); color: var(--warn); }
   .dim { margin: 10px 0 0; font-size: 12px; color: var(--dim); }
   .banner { margin: 0 24px 12px; padding: 10px 14px; border: 1px solid var(--warn); border-radius: var(--radius); color: var(--warn); }

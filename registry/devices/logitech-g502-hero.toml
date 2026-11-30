@@ -1,0 +1,25 @@
+[device]
+id = "logitech-g502-hero"
+name = "Logitech G502 HERO"
+category = "mouse"
+protocol = "hidpp20"
+vendor_id = "046d"
+product_ids = ["c08b"]
+route = "#/mouse"
+
+[capabilities]
+onboard_profiles = true
+zones = ["primary", "logo"]
+button_labels = [
+  "Left Click",
+  "Right Click",
+  "Middle Click",
+  "Back",
+  "Forward",
+  "DPI Shift",
+  "DPI Down",
+  "DPI Up",
+  "Profile Cycle",
+  "Scroll Left",
+  "Scroll Right"
+]

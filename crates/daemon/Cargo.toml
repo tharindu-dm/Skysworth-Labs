@@ -1,22 +1,25 @@
 [package]
-name = "strikelabs-daemon"
-description = "Unprivileged user daemon owning peripherals, audio, storage, and telemetry for Strike Labs"
+name = "skysworthlabs-daemon"
+description = "Unprivileged user daemon owning peripherals, audio, storage, and telemetry for Skysworth Labs"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "strikelabsd"
+name = "skysworthlabsd"
 path = "src/main.rs"
 
 [dependencies]
 libc = "0.2"
-strikelabs-common = { path = "../common" }
-strikelabs-hidpp = { path = "../hidpp" }
-strikelabs-soundcore = { path = "../soundcore" }
+skysworthlabs-common = { path = "../common" }
+skysworthlabs-hidpp = { path = "../hidpp" }
+skysworthlabs-registry = { path = "../registry" }
+skysworthlabs-soundcore = { path = "../soundcore" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread", "net", "sync", "time", "io-util", "signal", "fs", "parking_lot"] }
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
 
 [dev-dependencies]
-strikelabs-hidpp = { path = "../hidpp", features = ["fake"] }
+skysworthlabs-hidpp = { path = "../hidpp", features = ["fake"] }

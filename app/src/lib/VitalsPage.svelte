@@ -2,12 +2,15 @@
   import { onMount } from "svelte";
   import Card from "../ui/Card.svelte";
   import { vitals as ask } from "./daemon";
+  import { formatTemp } from "./temp";
+  import { getTempUnit } from "./temp.svelte";
   import type { Vitals } from "./types";
   import { watch } from "./watch";
 
   let now = $state<Vitals | null>(null);
   let error = $state<string | null>(null);
   let page: ReturnType<typeof watch<Vitals>>;
+  const unit = $derived(getTempUnit());
 
   onMount(() => {
     page = watch(() => ask({ cmd: "vitals" }), { value: (v) => (now = v), error: (e) => (error = e) }, 2000);
@@ -25,18 +28,18 @@
       <dl>
         <div>
           <dt>Processor</dt>
-          <dd>{now.cpu.temp_c === null ? "—" : `${now.cpu.temp_c} °C`}</dd>
+          <dd>{formatTemp(now.cpu.temp_c, unit)}</dd>
         </div>
         {#if now.gpu}
           <div>
             <dt>Graphics</dt>
-            <dd>{now.gpu.temp_c === null ? "—" : `${now.gpu.temp_c} °C`}</dd>
+            <dd>{formatTemp(now.gpu.temp_c, unit)}</dd>
           </div>
         {/if}
         {#each now.drives as d (d.name)}
           <div>
             <dt>{d.name.toUpperCase()}</dt>
-            <dd>{d.temp_c === null ? "—" : `${d.temp_c} °C`}</dd>
+            <dd>{formatTemp(d.temp_c, unit)}</dd>
           </div>
         {/each}
       </dl>
@@ -102,21 +105,23 @@
         {#if now.processes.length === 0}
           <p class="dim">No process data available.</p>
         {:else}
-          <table>
-            <thead>
-              <tr><th>Process</th><th class="num">PID</th><th class="num">CPU</th><th class="num">Memory</th></tr>
-            </thead>
-            <tbody>
-              {#each now.processes as proc (proc.pid)}
-                <tr>
-                  <td>{proc.name}</td>
-                  <td class="num dim">{proc.pid}</td>
-                  <td class="num">{proc.cpu_pct.toFixed(1)}%</td>
-                  <td class="num">{proc.mem_mb} MB</td>
-                </tr>
-              {/each}
-            </tbody>
-          </table>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Process</th><th class="num">PID</th><th class="num">CPU</th><th class="num">Memory</th></tr>
+              </thead>
+              <tbody>
+                {#each now.processes as proc (proc.pid)}
+                  <tr>
+                    <td>{proc.name}</td>
+                    <td class="num dim">{proc.pid}</td>
+                    <td class="num">{proc.cpu_pct.toFixed(1)}%</td>
+                    <td class="num">{proc.mem_mb} MB</td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          </div>
         {/if}
       </Card>
     </div>
@@ -124,20 +129,21 @@
 {/if}
 
 <style>
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; padding: 0 24px 24px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 14px; padding: 0 24px 24px; }
   .wide { grid-column: 1 / -1; }
   h2 { margin: 0 0 12px; font-size: 15px; }
-  dl { display: flex; flex-wrap: wrap; gap: 28px; margin: 0; }
+  dl { display: flex; flex-wrap: wrap; gap: 16px 28px; margin: 0; }
   dt { font-size: 12px; color: var(--dim); }
   dd { margin: 0; font-size: 22px; }
   .drives { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 14px; }
   .drive-item { display: flex; flex-direction: column; gap: 6px; }
-  .drive-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-  .drive-head > div { display: flex; flex-direction: column; }
+  .drive-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 12px; }
+  .drive-head > div { display: flex; flex-direction: column; min-width: 0; }
   .drive-stats { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--dim); }
   .right { text-align: right; }
   .sub, .dim { font-size: 12px; color: var(--dim); }
   .warn { color: var(--warn); }
+  .table-wrap { overflow-x: auto; }
   table { width: 100%; border-collapse: collapse; }
   th { text-align: left; font-size: 12px; color: var(--dim); font-weight: 600; padding: 0 8px 8px 0; border-bottom: 1px solid var(--line); }
   td { padding: 7px 8px 7px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.04); }

@@ -1,5 +1,7 @@
-//! `strikelabs-rootd`: started by systemd on the first connection to its socket.
+//! `skysworthlabs-rootd`: started by systemd on the first connection to its socket.
 use serde::Deserialize;
+use skysworthlabs_rootd::network::{Network, Programs};
+use skysworthlabs_rootd::{peer_creds, power::Power, restore_fans, serve_client, Controls};
 use std::error::Error;
 use std::fs;
 use std::os::fd::FromRawFd;
@@ -8,21 +10,21 @@ use std::path::Path;
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
-use strikelabs_rootd::network::{Network, Programs};
-use strikelabs_rootd::{peer_uid, power::Power, restore_fans, serve_client, Controls};
 
-const CONFIG: &str = "/etc/strikelabs/rootd.json";
+const CONFIG: &str = "/etc/skysworthlabs/rootd.json";
 /// Holds the saved originals; cleared by a reboot, which also resets the hardware.
-const RUN: &str = "/run/strikelabs";
+const RUN: &str = "/run/skysworthlabs";
 /// How often chosen settings are written again if something changed them.
 const REASSERT: Duration = Duration::from_secs(10);
 /// How soon a newly started app or a changed link is picked up.
 const FOLLOW: Duration = Duration::from_secs(1);
-const USAGE: &str = "usage: strikelabs-rootd [--restore] [--teardown] [--dry-run]";
+const USAGE: &str = "usage: skysworthlabs-rootd [--restore] [--teardown] [--dry-run]";
 
 #[derive(Deserialize)]
 struct Config {
     allowed_uid: u32,
+    #[serde(default)]
+    allowed_gids: Vec<u32>,
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -72,7 +74,7 @@ fn restore_laptop(dry_run: bool) -> Result<(), Box<dyn Error>> {
         println!("restored the power limits");
     }
     if !dry_run {
-        let _ = strikelabs_rootd::gpu::reset();
+        let _ = skysworthlabs_rootd::gpu::reset_if_applied(Path::new(RUN));
     }
     Ok(())
 }
@@ -102,8 +104,8 @@ fn power() -> Power {
 fn serve() -> Result<(), Box<dyn Error>> {
     let text = fs::read_to_string(CONFIG).map_err(|e| format!("cannot read {CONFIG}: {e}"))?;
     let config: Config = serde_json::from_str(&text).map_err(|e| format!("bad {CONFIG}: {e}"))?;
-    let listener = systemd_socket().ok_or("no socket from systemd; start strikelabs-rootd.socket")?;
-    eprintln!("strikelabs-rootd serving user {}", config.allowed_uid);
+    let listener = systemd_socket().ok_or("no socket from systemd; start skysworthlabs-rootd.socket")?;
+    eprintln!("skysworthlabs-rootd serving user {}", config.allowed_uid);
     let controls = Arc::new(Controls::new(power()).with_network(network(config.allowed_uid)));
     let followed = Arc::clone(&controls);
     thread::spawn(move || loop {
@@ -134,9 +136,12 @@ fn serve() -> Result<(), Box<dyn Error>> {
             }
         };
         let controls = Arc::clone(&controls);
+        let allowed_gids = config.allowed_gids.clone();
         thread::spawn(move || {
-            let served =
-                peer_uid(&stream).and_then(|peer| serve_client(&stream, peer, config.allowed_uid, &controls));
+            let served = peer_creds(&stream).and_then(|(uid, gid)| {
+                let allowed = if allowed_gids.contains(&gid) { uid } else { config.allowed_uid };
+                serve_client(&stream, uid, allowed, &controls)
+            });
             if let Err(e) = served {
                 eprintln!("client error: {e}");
             }

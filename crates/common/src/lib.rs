@@ -2,16 +2,16 @@
 pub mod root;
 
 use serde::{Deserialize, Serialize};
+pub use skysworthlabs_hidpp::lighting::{Effect, Rgb};
+pub use skysworthlabs_soundcore::protocol::{A3040State, AmbientMode, AmbientState, PairedDevice};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::Duration;
-pub use strikelabs_hidpp::lighting::{Effect, Rgb};
-pub use strikelabs_soundcore::protocol::{A3040State, AmbientMode, AmbientState, PairedDevice};
 
 pub const PROTOCOL_VERSION: u32 = 2;
-/// Longest accepted message, in bytes.
-pub const MAX_MESSAGE: u64 = 64 * 1024;
+/// Longest accepted message, in bytes (4 MiB for large Gear/Storage/Network payloads).
+pub const MAX_MESSAGE: u64 = 4 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Request {
@@ -69,9 +69,9 @@ pub enum Command {
     SetFan {
         mode: root::FanMode,
     },
-    /// The network booster's choices and what it sees.
+    /// Network Center's choices and what it sees.
     Network,
-    SetBooster {
+    SetCenter {
         enabled: bool,
     },
     /// The link for apps without a choice of their own.
@@ -302,7 +302,7 @@ pub struct UsbNode {
     pub name: String,
     pub is_hub: bool,
     pub speed_mbps: Option<u32>,
-    /// Route hash if Strike Labs has a dedicated page for this device (e.g. `#/mouse`).
+    /// Route hash if Skysworth Labs has a dedicated page for this device (e.g. `#/mouse`).
     pub page: Option<String>,
     pub children: Vec<UsbNode>,
 }
@@ -362,6 +362,7 @@ pub enum PerfMode {
     Cool,
     Balanced,
     Performance,
+    Powersave,
 }
 
 /// What the laptop reports. A value it does not offer is absent.
@@ -372,6 +373,9 @@ pub struct Performance {
     pub fan: Option<root::FanMode>,
     pub fan_control: bool,
     pub mode: Option<PerfMode>,
+    /// Raw active profile reported by `power-profiles-daemon` (`performance`, `balanced`, `power-saver`).
+    #[serde(default)]
+    pub power_profile: Option<String>,
     /// The processor's long-term power limit.
     pub limit_w: Option<u32>,
     /// Why changes that need the root service cannot be made.
@@ -499,9 +503,20 @@ pub struct HeadsetView {
     pub paired_devices: Vec<PairedDevice>,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChassisKind {
+    Laptop,
+    Desktop,
+    #[default]
+    Unknown,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct State {
     pub laptop_name: String,
+    #[serde(default)]
+    pub chassis: ChassisKind,
     pub mouse: Option<Mouse>,
     pub keyboard: Option<Keyboard>,
 }
@@ -517,7 +532,7 @@ pub struct Keyboard {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "mode", rename_all = "snake_case")]
 pub enum KeyboardLighting {
-    /// Strike Labs leaves the lights to the keyboard's own firmware.
+    /// Skysworth Labs leaves the lights to the keyboard's own firmware.
     #[default]
     Default,
     Effect {
@@ -552,7 +567,7 @@ pub struct Profile {
     /// False when the stored data fails its checksum.
     pub valid: bool,
     pub settings: ProfileSettings,
-    /// Primary and logo zone effects; `None` if Strike Labs does not know them.
+    /// Primary and logo zone effects; `None` if Skysworth Labs does not know them.
     pub lighting: [Option<Effect>; 2],
     /// Raw 4-byte button assignments, in the mouse's button order.
     pub buttons: Vec<[u8; 4]>,
@@ -567,9 +582,9 @@ pub struct ProfileSettings {
     pub shift_dpi_index: u8,
 }
 
-/// `$XDG_RUNTIME_DIR/strikelabs.sock`. The directory is private to the user.
+/// `$XDG_RUNTIME_DIR/skysworthlabs.sock`. The directory is private to the user.
 pub fn socket_path() -> Option<PathBuf> {
-    std::env::var_os("XDG_RUNTIME_DIR").map(|d| PathBuf::from(d).join("strikelabs.sock"))
+    std::env::var_os("XDG_RUNTIME_DIR").map(|d| PathBuf::from(d).join("skysworthlabs.sock"))
 }
 
 /// Reads one newline-terminated message, refusing oversized ones.

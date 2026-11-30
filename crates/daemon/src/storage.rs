@@ -1,20 +1,22 @@
 //! Device-agnostic external/internal drive management, folder mirroring, and scheduled backups.
-use crate::vitals::read_udisks_health;
+use crate::dbus::{read_udisks_health, udisks_eject, udisks_mount};
 use serde::{Deserialize, Serialize};
+use skysworthlabs_common::{
+    BackupJob, BackupSchedule, BackupSnapshot, MirrorJob, StorageDrive, StoragePartition, StorageView,
+};
 use std::collections::{HashMap, HashSet};
 use std::ffi::CString;
 use std::fs::{self, File};
 use std::io;
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
-use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
-use strikelabs_common::{
-    BackupJob, BackupSchedule, BackupSnapshot, MirrorJob, StorageDrive, StoragePartition, StorageView,
-};
 
 const SCHEMA: u32 = 1;
-const SNAPSHOT_ROOT: &str = "StrikeLabs-Backups";
+const SNAPSHOT_ROOT: &str = "SkysworthLabs-Backups";
+/// Snapshots made under the project's earlier name: still listed, restored and never pruned.
+const EARLIER_SNAPSHOT_ROOT: &str = "StrikeLabs-Backups";
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct SavedConfig {
@@ -74,7 +76,7 @@ impl StorageManager {
         if !is_valid_block_path(dev_path) {
             return Err("invalid block device path".into());
         }
-        run_udisks(&["mount", "-b", dev_path, "--no-user-interaction"])?;
+        udisks_mount(dev_path)?;
         Ok(self.read())
     }
 
@@ -85,14 +87,9 @@ impl StorageManager {
         let drives = self.discover_drives();
         let drive =
             drives.iter().find(|d| d.name == name).ok_or_else(|| format!("drive {name} not found"))?;
-        for part in &drive.partitions {
-            if part.mount_point.is_some() {
-                run_udisks(&["unmount", "-b", &part.dev_path, "--no-user-interaction"])?;
-            }
-        }
-        if drive.external {
-            run_udisks(&["power-off", "-b", &drive.dev_path, "--no-user-interaction"])?;
-        }
+        let mounted: Vec<String> =
+            drive.partitions.iter().filter(|p| p.mount_point.is_some()).map(|p| p.dev_path.clone()).collect();
+        udisks_eject(&drive.name, &mounted, drive.external)?;
         Ok(self.read())
     }
 
@@ -232,7 +229,12 @@ impl StorageManager {
         overwrite: bool,
     ) -> Result<StorageView, String> {
         let job = self.backups.iter().find(|b| b.id == job_id).ok_or("backup job not found")?;
-        let snap_dir = Path::new(&job.target).join(SNAPSHOT_ROOT).join(&job.id).join(snapshot_id);
+        let target = Path::new(&job.target);
+        let in_root = |root: &str| target.join(root).join(&job.id).join(snapshot_id);
+        let mut snap_dir = in_root(SNAPSHOT_ROOT);
+        if !snap_dir.is_dir() {
+            snap_dir = in_root(EARLIER_SNAPSHOT_ROOT);
+        }
         let files_dir = snap_dir.join("files");
         if !files_dir.is_dir() {
             return Err("snapshot files directory is missing (is the drive connected?)".into());
@@ -440,21 +442,6 @@ impl StorageManager {
         drives.sort_by(|a, b| b.external.cmp(&a.external).then_with(|| a.name.cmp(&b.name)));
         drives
     }
-}
-
-fn run_udisks(args: &[&str]) -> Result<(), String> {
-    let out = Command::new("timeout")
-        .arg("15")
-        .arg("udisksctl")
-        .args(args)
-        .output()
-        .map_err(|e| format!("could not run udisksctl: {e}"))?;
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr);
-        let msg = err.trim();
-        return Err(if msg.is_empty() { "udisksctl failed".into() } else { msg.to_string() });
-    }
-    Ok(())
 }
 
 fn is_valid_block_name(name: &str) -> bool {
@@ -719,7 +706,8 @@ fn prune_extra(root: &Path, dir: &Path, seen: &HashSet<PathBuf>, deleted: &mut u
         let path = entry.path();
         let rel = path.strip_prefix(root).unwrap_or(&path).to_path_buf();
         let extra = !seen.contains(&rel);
-        if extra && entry.file_name() == SNAPSHOT_ROOT {
+        let name = entry.file_name();
+        if extra && (name == SNAPSHOT_ROOT || name == EARLIER_SNAPSHOT_ROOT) {
             continue;
         }
         if entry.file_type()?.is_dir() {
@@ -750,7 +738,8 @@ fn execute_backup(job: &BackupJob, mounts: &[MountEntry]) -> Result<BackupSnapsh
 
     let created_epoch = now_epoch();
     let job_dir = target_root.join(SNAPSHOT_ROOT).join(&job.id);
-    let (snap_id, snap_dir) = new_snapshot_dir(&job_dir, created_epoch)
+    let earlier = target_root.join(EARLIER_SNAPSHOT_ROOT).join(&job.id);
+    let (snap_id, snap_dir) = new_snapshot_dir(&job_dir, &earlier, created_epoch)
         .map_err(|e| format!("could not create snapshot dir: {e}"))?;
     let written = write_snapshot(job, src, &snap_dir, created_epoch);
     if written.is_err() {
@@ -768,12 +757,17 @@ fn execute_backup(job: &BackupJob, mounts: &[MountEntry]) -> Result<BackupSnapsh
     })
 }
 
-/// Makes a folder that did not exist before, named after the time.
-fn new_snapshot_dir(job_dir: &Path, epoch: u64) -> io::Result<(String, PathBuf)> {
+/// Makes a folder that did not exist before, named after the time. Names already taken
+/// in `earlier` are skipped too, so one name never means two snapshots.
+fn new_snapshot_dir(job_dir: &Path, earlier: &Path, epoch: u64) -> io::Result<(String, PathBuf)> {
     fs::create_dir_all(job_dir)?;
     let mut id = epoch.to_string();
     for n in 2.. {
         let dir = job_dir.join(&id);
+        if earlier.join(&id).exists() {
+            id = format!("{epoch}-{n}");
+            continue;
+        }
         match fs::create_dir(&dir) {
             Ok(()) => return Ok((id, dir)),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => id = format!("{epoch}-{n}"),
@@ -848,12 +842,11 @@ fn restore_tree(src: &Path, dst: &Path, overwrite: bool) -> io::Result<()> {
 }
 
 fn scan_snapshots(target_root: &Path, job_id: &str) -> Vec<BackupSnapshot> {
-    let dir = target_root.join(SNAPSHOT_ROOT).join(job_id);
-    let Ok(entries) = fs::read_dir(dir) else {
-        return Vec::new();
-    };
     let mut snaps = Vec::new();
-    for entry in entries.flatten() {
+    let entries = [SNAPSHOT_ROOT, EARLIER_SNAPSHOT_ROOT]
+        .into_iter()
+        .filter_map(|root| fs::read_dir(target_root.join(root).join(job_id)).ok());
+    for entry in entries.flat_map(|dir| dir.flatten()) {
         let path = entry.path();
         if !path.is_dir() {
             continue;
@@ -877,18 +870,30 @@ fn scan_snapshots(target_root: &Path, job_id: &str) -> Vec<BackupSnapshot> {
     snaps
 }
 
-/// Copies through a temporary file and keeps the modification time, which is how a later
-/// run knows the file is unchanged.
+/// Copies through a temporary file (attempting zero-copy `FICLONE` reflink on Btrfs/XFS
+/// before falling back to `copy_file_range` via `fs::copy`) and preserves modification time.
 fn copy_file_atomic(src: &Path, dst: &Path) -> io::Result<u64> {
     if let Some(parent) = dst.parent() {
         fs::create_dir_all(parent)?;
     }
     let mut name = dst.as_os_str().to_owned();
-    name.push(".strikelabs-tmp");
+    name.push(".skysworthlabs-tmp");
     let tmp = PathBuf::from(name);
     let copy = || -> io::Result<u64> {
-        let modified = fs::metadata(src)?.modified()?;
-        let bytes = fs::copy(src, &tmp)?;
+        let meta = fs::metadata(src)?;
+        let modified = meta.modified()?;
+        let src_file = File::open(src)?;
+        let dst_file = File::create(&tmp)?;
+        // Linux FICLONE ioctl (0x40049409) gives instant CoW clones on Btrfs/XFS; otherwise copy_file_range.
+        const FICLONE: libc::Ioctl = 0x4004_9409;
+        let cloned = unsafe { libc::ioctl(dst_file.as_raw_fd(), FICLONE, src_file.as_raw_fd()) } == 0;
+        let bytes = if cloned {
+            meta.len()
+        } else {
+            drop(dst_file);
+            drop(src_file);
+            fs::copy(src, &tmp)?
+        };
         let file = File::open(&tmp)?;
         // Some network file systems refuse this; the copy is still good.
         let _ = file.set_modified(modified);
@@ -1134,6 +1139,42 @@ mod tests {
 
         execute_mirror(&mirror_job(&src, &dst), &[]).unwrap();
         assert!(dst.join(SNAPSHOT_ROOT).join("backup-1/saved").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pruning_keeps_snapshots_made_under_the_earlier_name() {
+        let root = tmp_dir("keep-earlier-snapshots");
+        let (src, dst) = (root.join("src"), root.join("drive"));
+        fs::create_dir_all(&src).unwrap();
+        fs::write(src.join("a.txt"), "a").unwrap();
+        let saved = dst.join("StrikeLabs-Backups/backup-1/saved");
+        fs::create_dir_all(saved.parent().unwrap()).unwrap();
+        fs::write(&saved, "saved").unwrap();
+
+        execute_mirror(&mirror_job(&src, &dst), &[]).unwrap();
+        assert!(saved.exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn snapshots_made_under_the_earlier_name_are_listed_and_restored() {
+        let root = tmp_dir("earlier-restore");
+        let (src, drive, out) = (root.join("docs"), root.join("drive"), root.join("restored"));
+        fs::create_dir_all(&src).unwrap();
+        fs::create_dir_all(&drive).unwrap();
+        fs::write(src.join("notes.txt"), "important").unwrap();
+        let mut mgr = manager(&root);
+        let view = mgr.add_backup("Notes".into(), text(&src), text(&drive), BackupSchedule::Manual).unwrap();
+        let job = view.backups[0].id.clone();
+        let old = mgr.run_backup(&job).unwrap().backups[0].snapshots[0].id.clone();
+        fs::rename(drive.join("SkysworthLabs-Backups"), drive.join("StrikeLabs-Backups")).unwrap();
+
+        // A new snapshot goes to the new folder; both stay listed.
+        let after = mgr.run_backup(&job).unwrap();
+        assert_eq!(after.backups[0].snapshots.len(), 2);
+        mgr.restore_backup(&job, &old, Some(out.to_str().unwrap()), true).unwrap();
+        assert_eq!(fs::read_to_string(out.join("notes.txt")).unwrap(), "important");
         let _ = fs::remove_dir_all(&root);
     }
 

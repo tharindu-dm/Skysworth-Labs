@@ -1,18 +1,18 @@
 #!/bin/sh
-# Run Strike Labs from source: the service in the background, the window in front.
+# Run Skysworth Labs from source: the service in the background, the window in front.
 set -e
 cd "$(dirname "$0")"
 # Rebuild and restart the service so it matches the source.
-cargo build -q -p strikelabs-daemon
+cargo build -q -p skysworthlabs-daemon
 [ -d app/node_modules ] || (cd app && pnpm install)
 # The installed service owns the same socket, so pause it while developing.
-was_active=$(systemctl --user is-active strikelabsd.service || true)
-systemctl --user stop strikelabsd.service 2>/dev/null || true
-./target/debug/strikelabsd &
+was_active=$(systemctl --user is-active skysworthlabsd.service || true)
+systemctl --user stop skysworthlabsd.service 2>/dev/null || true
+./target/debug/skysworthlabsd &
 daemon=$!
 restore() {
   kill $daemon 2>/dev/null || true
-  [ "$was_active" != active ] || systemctl --user start strikelabsd.service
+  [ "$was_active" != active ] || systemctl --user start skysworthlabsd.service
 }
 trap restore EXIT
 trap 'exit 130' INT TERM

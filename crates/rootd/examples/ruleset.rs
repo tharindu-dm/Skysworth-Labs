@@ -1,7 +1,7 @@
 //! Prints a ruleset for the apps running now, with every kind of rule, for the load test.
 //! Usage: ruleset <cgroup root> <uid>
-use strikelabs_rootd::apps::scan;
-use strikelabs_rootd::ruleset::{render, Group, Lane, Links};
+use skysworthlabs_rootd::apps::scan;
+use skysworthlabs_rootd::ruleset::{render, Group, Lane, Links};
 
 fn main() {
     let mut args = std::env::args().skip(1);

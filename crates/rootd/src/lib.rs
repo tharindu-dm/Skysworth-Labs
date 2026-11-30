@@ -8,6 +8,8 @@ pub mod ruleset;
 use network::Network;
 use power::Power;
 use serde::Deserialize;
+use skysworthlabs_common::root::{RootCommand, RootRequest, RootResponse, RootStatus, ROOT_PROTOCOL_VERSION};
+use skysworthlabs_common::{read_message, write_message};
 use std::fs;
 use std::io;
 use std::mem;
@@ -16,8 +18,6 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
-use strikelabs_common::root::{RootCommand, RootRequest, RootResponse, RootStatus, ROOT_PROTOCOL_VERSION};
-use strikelabs_common::{read_message, write_message};
 
 /// What requests act on. One lock each, so changes never interleave.
 pub struct Controls {
@@ -87,14 +87,22 @@ pub fn handle_line(line: &str, controls: &Controls) -> RootResponse {
                 },
                 None => RootResponse::Error(NO_NETWORK.into()),
             },
-            RootCommand::SetGpuOverclock(tuning) => match gpu::apply(&tuning) {
-                Ok(()) => RootResponse::Done,
-                Err(e) => RootResponse::Error(e),
-            },
-            RootCommand::ResetGpuOverclock => match gpu::reset() {
-                Ok(()) => RootResponse::Done,
-                Err(e) => RootResponse::Error(e),
-            },
+            RootCommand::SetGpuOverclock(tuning) => {
+                match gpu::apply_tracked(&tuning, Path::new("/run/skysworthlabs")) {
+                    Ok(()) => RootResponse::Done,
+                    Err(e) => RootResponse::Error(e),
+                }
+            }
+            RootCommand::ResetGpuOverclock => {
+                let res = gpu::reset();
+                if res.is_ok() {
+                    let _ = fs::remove_file("/run/skysworthlabs/gpu.json");
+                }
+                match res {
+                    Ok(()) => RootResponse::Done,
+                    Err(e) => RootResponse::Error(e),
+                }
+            }
         },
         Err(e) => RootResponse::Error(format!("bad request: {e}")),
     }
@@ -105,8 +113,8 @@ pub fn authorize(peer: u32, allowed: u32) -> bool {
     peer == allowed || peer == 0
 }
 
-/// The user id of the process at the other end, as the kernel recorded it.
-pub fn peer_uid(stream: &UnixStream) -> io::Result<u32> {
+/// The user and group id of the process at the other end, as the kernel recorded them.
+pub fn peer_creds(stream: &UnixStream) -> io::Result<(u32, u32)> {
     let mut credentials = libc::ucred { pid: 0, uid: 0, gid: 0 };
     let mut length = mem::size_of::<libc::ucred>() as libc::socklen_t;
     // SAFETY: the pointers refer to a live `ucred` and its exact size.
@@ -122,7 +130,12 @@ pub fn peer_uid(stream: &UnixStream) -> io::Result<u32> {
     if result != 0 {
         return Err(io::Error::last_os_error());
     }
-    Ok(credentials.uid)
+    Ok((credentials.uid, credentials.gid))
+}
+
+/// The user id of the process at the other end, as the kernel recorded it.
+pub fn peer_uid(stream: &UnixStream) -> io::Result<u32> {
+    peer_creds(stream).map(|(uid, _)| uid)
 }
 
 /// Answers the one request on a connection.
@@ -161,8 +174,11 @@ pub fn restore_fans_with(
     if let Ok(entries) = fs::read_dir(sys.join("class/hwmon")) {
         for entry in entries.flatten() {
             let name = fs::read_to_string(entry.path().join("name")).unwrap_or_default();
-            if name.trim() == "hp" {
-                writes.push((entry.path().join("pwm1_enable"), "2"));
+            if power::FAN_CHIPS.contains(&name.trim()) {
+                let path = entry.path().join("pwm1_enable");
+                if path.exists() {
+                    writes.push((path, "2"));
+                }
             }
         }
     }

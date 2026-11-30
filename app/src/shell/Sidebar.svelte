@@ -1,14 +1,15 @@
 <script lang="ts">
   import mark from "../lib/mark.svg?raw";
-  import { href, parse, SECTIONS, type SectionId } from "../lib/routes";
+  import { href, parse, sectionLabel, SECTIONS, type SectionId } from "../lib/routes";
+  import type { ChassisKind } from "../lib/types";
 
-  let { current, absent }: { current: SectionId; absent: SectionId[] } = $props();
+  let { current, absent, chassis }: { current: SectionId; absent: SectionId[]; chassis?: ChassisKind } = $props();
 </script>
 
 <nav aria-label="Sections">
   <a class="brand" href="#/home">
     <span class="mark">{@html mark}</span>
-    <strong>Strike Labs</strong>
+    <strong>Skysworth Labs</strong>
   </a>
   <ul>
     {#each SECTIONS as section (section.id)}
@@ -16,7 +17,7 @@
         <a href={href(parse(`#/${section.id}`))} class:current={current === section.id}
           class:absent={absent.includes(section.id)}
           aria-current={current === section.id ? "page" : undefined}>
-          {section.label}
+          {sectionLabel(section, chassis)}
           {#if absent.includes(section.id)}<small>not connected</small>{/if}
         </a>
       </li>
@@ -39,4 +40,14 @@
   li a.current { background: var(--metal); border-image: linear-gradient(180deg, #ff2d00, #ff8a00) 1; }
   li a.absent { color: var(--dim); }
   small { font-size: 11px; font-weight: 400; text-transform: none; letter-spacing: 0; color: var(--dim); }
+  @media (max-width: 720px) {
+    nav { flex-direction: row; align-items: center; overflow-x: auto; overflow-y: hidden; border-right: none; border-bottom: 1px solid #000; box-shadow: inset 0 -1px 0 var(--edge); }
+    .brand { padding: 10px 14px; flex: none; }
+    .brand strong { display: none; }
+    ul { display: flex; flex: none; }
+    li.apart { border-top: none; margin-top: 0; padding-top: 0; border-left: 1px solid var(--line); }
+    li a { padding: 12px 12px; white-space: nowrap; border-left: none; border-bottom: 3px solid transparent; }
+    li a.current { border-image: linear-gradient(90deg, #ff2d00, #ff8a00) 1; }
+    li a small { display: none; }
+  }
 </style>

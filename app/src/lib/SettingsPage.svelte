@@ -108,16 +108,16 @@
 {/if}
 
 <style>
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; padding: 0 24px 24px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 14px; padding: 0 24px 24px; }
   .wide { grid-column: 1 / -1; }
   h2 { margin: 0 0 12px; font-size: 15px; }
-  dl { display: flex; flex-wrap: wrap; gap: 24px; margin: 0; }
+  dl { display: flex; flex-wrap: wrap; gap: 16px 24px; margin: 0; }
   dt { font-size: 12px; color: var(--dim); }
   dd { margin: 0; font-size: 20px; }
   .unit { font-size: 13px; color: var(--dim); }
   .list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
-  .list li, .toggle { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; }
-  .list li > div, .toggle > div { display: flex; flex-direction: column; }
+  .list li, .toggle { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 12px; width: 100%; }
+  .list li > div, .toggle > div { display: flex; flex-direction: column; min-width: 0; }
   .toggle { cursor: pointer; }
   .tag { font-size: 12px; padding: 3px 8px; border-radius: var(--radius); background: var(--surface-1); border: 1px solid var(--line); }
   .dim { font-size: 12px; color: var(--dim); }

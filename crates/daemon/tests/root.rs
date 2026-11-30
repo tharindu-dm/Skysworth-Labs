@@ -1,4 +1,8 @@
 //! The user service reaching the root service, against a stand-in that answers once.
+use skysworthlabs_common::root::RootStatus;
+use skysworthlabs_common::{Command, Response};
+use skysworthlabs_daemon::{handle_line, root_client, Service};
+use skysworthlabs_hidpp::fake::FakeDevice;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -6,20 +10,16 @@ use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread::{self, JoinHandle};
-use strikelabs_common::root::RootStatus;
-use strikelabs_common::{Command, Response};
-use strikelabs_daemon::{handle_line, root_client, Service};
-use strikelabs_hidpp::fake::FakeDevice;
 
 const NOT_INSTALLED: &str = "Root service not installed. Run sudo ./install-root.";
 const OUTDATED: &str = "Root service is outdated. Run sudo ./install-root.";
 const NO_ACCESS: &str = "No access to the root service. Run sudo ./install-root.";
-const NO_ANSWER: &str = "The root service did not answer. Check: systemctl status strikelabs-rootd";
+const NO_ANSWER: &str = "The root service did not answer. Check: systemctl status skysworthlabs-rootd";
 
 fn temp_dir() -> PathBuf {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("strikelabs-root-{}-{n}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("skysworthlabs-root-{}-{n}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir
