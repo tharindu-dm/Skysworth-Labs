@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-## [0.1.0] - 2026-12-01
+## [0.1.1] - 2026-12-01
 
 ### Added
 
@@ -26,3 +26,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Known limitations
 
 - Storage operations (mirroring, backup, restore, eject) and NVIDIA GPU tuning have not been verified on hardware in this pre-release. Keep a separate copy of important files.
+
+## [0.1.0] - 2026-11-30
+
+- Initial public pre-release of Strike Labs.

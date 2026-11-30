@@ -1,6 +1,6 @@
 # Maintainer: Skysworth Labs Contributors
 pkgname=skysworthlabs
-pkgver=0.1.0
+pkgver=0.1.1
 pkgrel=1
 pkgdesc="Local, zero-telemetry Linux hardware & peripheral orchestration suite"
 arch=('x86_64')

@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/hidpp", "crates/soundcore", "crates/registry", "crates/display", "crates/gamepad", "crates/common", "crates/daemon", "crates/cli", "crates/rootd"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 license = "MIT"
 publish = false
