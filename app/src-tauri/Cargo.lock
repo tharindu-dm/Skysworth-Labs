@@ -3351,7 +3351,7 @@ checksum = "33f4fe9184a62d842c9ef383018f3306d8ba224fd9d836f56d7288308847c256"
 
 [[package]]
 name = "skysworthlabs-app"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "gtk",
  "ksni",
@@ -3362,7 +3362,7 @@ dependencies = [
 
 [[package]]
 name = "skysworthlabs-common"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -3372,7 +3372,7 @@ dependencies = [
 
 [[package]]
 name = "skysworthlabs-hidpp"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "libc",
  "serde",
@@ -3380,7 +3380,7 @@ dependencies = [
 
 [[package]]
 name = "skysworthlabs-soundcore"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "libc",
  "serde",

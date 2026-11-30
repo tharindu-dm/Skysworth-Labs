@@ -1,5 +1,5 @@
 Name:           skysworthlabs
-Version:        0.1.0
+Version:        0.1.1
 Release:        1%{?dist}
 Summary:        Local, zero-telemetry Linux hardware & peripheral orchestration suite
 License:        MIT

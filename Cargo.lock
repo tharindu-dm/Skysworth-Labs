@@ -630,7 +630,7 @@ dependencies = [
 
 [[package]]
 name = "skysworthlabs-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde_json",
  "skysworthlabs-common",
@@ -640,7 +640,7 @@ dependencies = [
 
 [[package]]
 name = "skysworthlabs-common"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -650,7 +650,7 @@ dependencies = [
 
 [[package]]
 name = "skysworthlabs-daemon"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "libc",
  "serde",
@@ -665,7 +665,7 @@ dependencies = [
 
 [[package]]
 name = "skysworthlabs-display"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "libc",
  "serde",
@@ -673,14 +673,14 @@ dependencies = [
 
 [[package]]
 name = "skysworthlabs-gamepad"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "skysworthlabs-hidpp"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "libc",
  "serde",
@@ -689,7 +689,7 @@ dependencies = [
 
 [[package]]
 name = "skysworthlabs-registry"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "toml",
@@ -697,7 +697,7 @@ dependencies = [
 
 [[package]]
 name = "skysworthlabs-rootd"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "libc",
  "serde",
@@ -707,7 +707,7 @@ dependencies = [
 
 [[package]]
 name = "skysworthlabs-soundcore"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "libc",
  "serde",
