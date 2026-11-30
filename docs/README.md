@@ -4,6 +4,7 @@ Welcome to the Strike Labs documentation. Strike Labs is a local, zero-telemetry
 
 ## Contents
 
+- [Installation & Setup](installation.md) — Prerequisites, install, verification, updating, uninstalling, and troubleshooting.
 - [Architecture](architecture.md) — Rust daemon (`strikelabsd`), privileged helper (`strikelabs-rootd`), IPC protocol, and Tauri + Svelte frontend.
 - [Peripherals & Audio](peripherals.md) — Generic Logitech HID++ 2.0 auto-discovery, onboard memory backups, and universal Bluetooth headset + Soundcore ANC support.
 - [Storage Toolkit](storage-toolkit.md) — Drive health, safe eject, folder mirroring, and scheduled backups.

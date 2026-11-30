@@ -20,7 +20,7 @@ Strike Labs unifies peripheral tuning, Bluetooth audio control, external storage
 
 > **Unofficial community project.** Not affiliated with, endorsed by, or sponsored by HP, Logitech, Anker/Soundcore, NVIDIA, or Seagate. All product names and trademarks belong to their respective owners.
 
-> **Early release (0.1).** Developed and tried on one laptop (HP Victus 15, CachyOS, KDE Plasma) with a Logitech G502 Hero, a G512 keyboard and a Soundcore Space Q45. Other hardware is detected by capability but has not been tested. The laptop, GPU and storage features change real hardware and files, so read what a control does before using it.
+> **Early release (0.1).** Developed and tried on one laptop (HP Victus 15, CachyOS, KDE Plasma) with a Logitech G502 Hero, a G512 keyboard and a Soundcore Space Q45. Other hardware is detected by capability but has not been tested. Storage operations and GPU tuning have not been tested on hardware yet. The laptop, GPU and storage features change real hardware and files, so read what a control does before using it.
 
 ## Features
 
@@ -49,7 +49,7 @@ Strike Labs unifies peripheral tuning, Bluetooth audio control, external storage
 ### Build Dependencies
 
 - **Rust** through [rustup](https://rustup.rs); `rust-toolchain.toml` picks the version
-- **Node.js** (20+) and **pnpm**
+- **Node.js** (22.12+) and **pnpm**
 - **Tauri 2 Linux libraries:** WebKitGTK 4.1, GTK 3, `librsvg`, `libayatana-appindicator3`, `libudev`, `dbus`, `openssl`
 
 See [`CONTRIBUTING.md`](CONTRIBUTING.md#prerequisites) for `apt` and `pacman` install commands.
@@ -61,10 +61,16 @@ See [`CONTRIBUTING.md`](CONTRIBUTING.md#prerequisites) for `apt` and `pacman` in
 
 ## Install and Run
 
+Install the build dependencies above, then:
+
 ```sh
+git clone https://github.com/tharindu-dm/StrikeLabs.git
+cd StrikeLabs
 ./install            # release build into ~/.local, enables user service at login
 sudo ./install-root  # installs the allowlisted root helper, systemd socket, and udev rules
 ```
+
+The [installation guide](docs/installation.md) covers prerequisites, verification, updating, and troubleshooting.
 
 Open **Strike Labs** from your application menu (or press the **Omen key** on supported KDE Plasma setups to toggle the window; closing the window minimizes to the tray).
 
@@ -123,6 +129,7 @@ journalctl -u strikelabs-rootd
 | Guide | Contents |
 |---|---|
 | [`docs/README.md`](docs/README.md) | Documentation index |
+| [`docs/installation.md`](docs/installation.md) | Prerequisites, install, update, uninstall, and troubleshooting |
 | [`docs/architecture.md`](docs/architecture.md) | Workspace crates, privilege separation, and IPC protocol |
 | [`docs/peripherals.md`](docs/peripherals.md) | Generic Logitech HID++ 2.0 discovery and Bluetooth/Soundcore audio |
 | [`docs/storage-toolkit.md`](docs/storage-toolkit.md) | Drive health, mirroring, and scheduled backups |

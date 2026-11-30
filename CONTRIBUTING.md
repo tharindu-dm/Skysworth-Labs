@@ -7,7 +7,7 @@ Thank you for your interest in contributing to Strike Labs! Whether you are fixi
 ### Prerequisites
 
 - **Rust** through [rustup](https://rustup.rs); `rust-toolchain.toml` pins the version used by CI
-- **Node.js** (20+) and **pnpm**
+- **Node.js** (22.12+) and **pnpm**
 - **Tauri 2 Linux build dependencies** (WebKitGTK 4.1, GTK 3, `librsvg`, `libudev`, `dbus`, `openssl` dev packages)
 - **Optional test tools**: `imagemagick` (`identify` for `packaging/test-icons.sh`), `nftables` (`nft` for `crates/rootd/tests/netns.sh`)
 
