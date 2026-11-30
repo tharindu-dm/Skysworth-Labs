@@ -2,6 +2,8 @@
 
 <!-- Describe what this PR changes and why. -->
 
+Closes #<!-- issue number, or remove this line -->
+
 ## Hardware & Environment Tested
 
 <!-- Note which laptop/peripherals or simulated tests were used. -->
