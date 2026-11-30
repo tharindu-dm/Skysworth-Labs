@@ -14,7 +14,7 @@
   import StoragePage from "./lib/StoragePage.svelte";
   import VitalsPage from "./lib/VitalsPage.svelte";
   import { same } from "./lib/profile";
-  import { parse, SECTIONS, type SectionId } from "./lib/routes";
+  import { parse, sectionLabel, SECTIONS, type SectionId } from "./lib/routes";
   import type { Command, Effect, Preview, ProfileSettings, State } from "./lib/types";
   import Placeholder from "./shell/Placeholder.svelte";
   import Sidebar from "./shell/Sidebar.svelte";
@@ -74,16 +74,14 @@
     const refresh = () => void run({ cmd: "state" });
     const moved = () => (route = parse(location.hash));
     refresh();
-    window.addEventListener("focus", refresh);
     window.addEventListener("hashchange", moved);
     return () => {
-      window.removeEventListener("focus", refresh);
       window.removeEventListener("hashchange", moved);
     };
   });
 </script>
 
-<Sidebar current={route.section} {absent} />
+<Sidebar current={route.section} {absent} chassis={latest?.chassis} />
 
 <main>
   <header>
@@ -94,7 +92,7 @@
     {:else if route.section === "keyboard" && latest?.keyboard}
       <h1>{latest.keyboard.name}</h1>
     {:else}
-      <h1>{section.label}</h1>
+      <h1>{sectionLabel(section, latest?.chassis)}</h1>
     {/if}
     {#if route.section === "mouse" && mouse?.has_onboard && profile}
       <label>
@@ -120,7 +118,7 @@
     {#if route.section === "home"}
       <Home devices={latest} />
     {:else if route.section === "laptop" && route.tab === "performance"}
-      <PerformancePage />
+      <PerformancePage chassis={latest?.chassis} />
     {:else if route.section === "laptop" && route.tab === "network"}
       <NetworkPage />
     {:else if route.section === "laptop" && route.tab === "vitals"}
@@ -128,7 +126,7 @@
     {:else if route.section === "laptop" && route.tab === "overclock"}
       <OverclockPage />
     {:else if route.section === "gear"}
-      <GearPage />
+      <GearPage tab={route.tab} devices={latest} />
     {:else if route.section === "headset"}
       <HeadsetPage />
     {:else if route.section === "storage"}
@@ -161,9 +159,9 @@
 
 <style>
   main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-  header { display: flex; flex: none; gap: 20px; align-items: center; height: 52px; padding-right: 16px; margin-bottom: 12px; background: #101114; border-bottom: 1px solid #000; }
-  h1 { margin: 0; padding-left: 24px; font-size: 18px; }
-  label { display: flex; flex-direction: column; margin-left: auto; font-size: 11px; color: var(--dim); }
+  header { display: flex; flex: none; flex-wrap: wrap; gap: 8px 16px; align-items: center; min-height: 52px; padding-right: 16px; margin-bottom: 12px; background: #101114; border-bottom: 1px solid #000; }
+  h1 { margin: 0; padding-left: 24px; font-size: 18px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  label { display: flex; flex-direction: column; margin-left: auto; padding-left: 16px; font-size: 11px; color: var(--dim); }
   select { background: transparent; color: var(--accent); border: none; padding: 1px 0; font: 600 14px system-ui, sans-serif; cursor: pointer; }
   .icon { background: none; border: none; box-shadow: none; padding: 8px; display: grid; place-items: center; }
   .end { margin-left: auto; }

@@ -5,10 +5,11 @@ use std::fmt;
 use std::io;
 use std::time::{Duration, Instant};
 
-/// The only features Strike Labs may call. Anything else (firmware update, reset,
+/// The only features Skysworth Labs may call. Anything else (firmware update, reset,
 /// hidden vendor features) is refused before a byte is sent.
 pub const ALLOWED_FEATURES: &[u16] = &[
     0x0000, 0x0001, 0x0003, 0x0005, // root, feature set, firmware info, name
+    0x1000, 0x1004, // battery level status, unified battery
     0x1300, 0x1B04, 0x2201, 0x40A2, 0x4522, // led control, keys, dpi, fn swap, key disable
     0x8060, 0x8070, 0x8080, 0x8100, 0x8110, // rate, effects, per-key, onboard, button spy
 ];
@@ -59,13 +60,23 @@ pub struct Firmware {
 
 pub struct Device<T> {
     transport: T,
+    device_index: u8,
     indexes: HashMap<u16, u8>,
     timeout: Duration,
 }
 
 impl<T: Transport> Device<T> {
     pub fn new(transport: T) -> Self {
-        Self { transport, indexes: HashMap::new(), timeout: Duration::from_millis(1000) }
+        Self::with_index(transport, frame::DEVICE_INDEX)
+    }
+
+    /// Creates a device handle targeting a wired (`0xFF`) or Unifying/Bolt wireless slot (`1..=6`).
+    pub fn with_index(transport: T, device_index: u8) -> Self {
+        Self { transport, device_index, indexes: HashMap::new(), timeout: Duration::from_millis(1000) }
+    }
+
+    pub fn device_index(&self) -> u8 {
+        self.device_index
     }
 
     pub fn transport(&self) -> &T {
@@ -82,7 +93,8 @@ impl<T: Transport> Device<T> {
             return Err(Error::Forbidden(feature));
         }
         let index = self.index_of(feature)?;
-        let report = frame::encode(index, function, params).ok_or(Error::Protocol("request too long"))?;
+        let report = frame::encode_for(self.device_index, index, function, params)
+            .ok_or(Error::Protocol("request too long"))?;
         self.request(&report)
     }
 
@@ -92,8 +104,8 @@ impl<T: Transport> Device<T> {
             return Err(Error::Forbidden(feature));
         }
         let index = self.index_of(feature)?;
-        let report =
-            frame::encode_very_long(index, function, params).ok_or(Error::Protocol("request too long"))?;
+        let report = frame::encode_very_long_for(self.device_index, index, function, params)
+            .ok_or(Error::Protocol("request too long"))?;
         self.request(&report)
     }
 
@@ -104,8 +116,8 @@ impl<T: Transport> Device<T> {
         if let Some(index) = self.indexes.get(&feature) {
             return Ok(*index);
         }
-        let report =
-            frame::encode(0, 0, &feature.to_be_bytes()).ok_or(Error::Protocol("request too long"))?;
+        let report = frame::encode_for(self.device_index, 0, 0, &feature.to_be_bytes())
+            .ok_or(Error::Protocol("request too long"))?;
         let index = self.request(&report)?[0];
         if index == 0 {
             return Err(Error::Unsupported(feature));
@@ -130,7 +142,7 @@ impl<T: Transport> Device<T> {
             let Some(reply) = self.transport.recv(left)? else {
                 return Err(Error::Timeout);
             };
-            match frame::classify(&reply, index, function) {
+            match frame::classify_for(&reply, self.device_index, index, function) {
                 Reply::Data(data) => return Ok(data.to_vec()),
                 Reply::DeviceError(code) => return Err(Error::Device(code)),
                 Reply::Unrelated if left.is_zero() => return Err(Error::Timeout),

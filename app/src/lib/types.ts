@@ -25,7 +25,7 @@ export interface Profile {
   enabled: boolean;
   valid: boolean;
   settings: ProfileSettings;
-  /** Primary and logo zones; null for an effect Strike Labs does not know. */
+  /** Primary and logo zones; null for an effect Skysworth Labs does not know. */
   lighting: (Effect | null)[];
   /** Raw 4-byte assignments in the mouse's button order. */
   buttons: number[][];
@@ -46,8 +46,11 @@ export interface Mouse {
   profiles: Profile[];
 }
 
+export type ChassisKind = "laptop" | "desktop" | "unknown";
+
 export interface State {
   laptop_name: string;
+  chassis?: ChassisKind;
   mouse: Mouse | null;
   keyboard: { name: string; lighting: KeyboardLighting; has_effects: boolean; has_per_key: boolean } | null;
 }
@@ -61,7 +64,7 @@ export type Command =
   | Preview;
 
 export type FanMode = "auto" | "max";
-export type PerfMode = "cool" | "balanced" | "performance";
+export type PerfMode = "cool" | "balanced" | "performance" | "powersave";
 
 export interface Performance {
   cpu_c: number | null;
@@ -69,6 +72,7 @@ export interface Performance {
   fan: FanMode | null;
   fan_control: boolean;
   mode: PerfMode | null;
+  power_profile?: string | null;
   limit_w: number | null;
   /** Why changes that need the root service cannot be made. */
   root: string | null;
@@ -102,7 +106,7 @@ export interface NetworkView {
 
 export type NetworkCommand =
   | { cmd: "network" }
-  | { cmd: "set_booster"; enabled: boolean }
+  | { cmd: "set_center"; enabled: boolean }
   | { cmd: "set_other_apps"; link: Link }
   | { cmd: "set_app_rule"; id: string; rule: AppRule };
 

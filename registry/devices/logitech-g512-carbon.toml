@@ -1,0 +1,12 @@
+[device]
+id = "logitech-g512-carbon"
+name = "Logitech G512 Carbon"
+category = "keyboard"
+protocol = "hidpp20"
+vendor_id = "046d"
+product_ids = ["c33c"]
+route = "#/keyboard"
+
+[capabilities]
+per_key_rgb = true
+effect_rgb = true

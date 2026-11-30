@@ -1,5 +1,5 @@
 name: Bug Report
-description: Report a bug or unexpected behavior in Strike Labs
+description: Report a bug or unexpected behavior in Skysworth Labs
 title: "[Bug]: "
 labels: ["bug"]
 body:
@@ -19,7 +19,7 @@ body:
     attributes:
       label: Steps to reproduce
       placeholder: |
-        1. Open Strike Labs
+        1. Open Skysworth Labs
         2. Navigate to ...
         3. Click ...
     validations:
@@ -49,5 +49,5 @@ body:
     id: logs
     attributes:
       label: Relevant Logs
-      description: Output from `journalctl --user -u strikelabsd -n 50` or `journalctl -u strikelabs-rootd -n 50` (redacting personal IDs).
+      description: Output from `journalctl --user -u skysworthlabsd -n 50` or `journalctl -u skysworthlabs-rootd -n 50` (redacting personal IDs).
       render: shell

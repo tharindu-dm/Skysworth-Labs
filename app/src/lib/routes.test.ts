@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { href, parse, SECTIONS } from "./routes";
+import { href, parse, sectionLabel, SECTIONS } from "./routes";
 
 describe("routes", () => {
   it("opens Home for an empty or unknown address", () => {
@@ -27,9 +27,14 @@ describe("routes", () => {
     }
   });
 
-  it("lists the sections and laptop tabs in order", () => {
+  it("lists the sections, laptop tabs, and gear tabs in order", () => {
     expect(SECTIONS.map((s) => s.id)).toEqual(["home", "laptop", "mouse", "keyboard", "headset", "storage", "gear", "settings"]);
     expect(SECTIONS[1].tabs.map((t) => t.label)).toEqual(["Performance", "Network", "Vitals", "Overclock"]);
+    expect(SECTIONS[6].tabs.map((t) => t.label)).toEqual(["Peripherals", "Hardware Tree"]);
+    expect(parse("#/gear")).toEqual({ section: "gear", tab: "devices" });
+    expect(parse("#/gear/inventory")).toEqual({ section: "gear", tab: "inventory" });
+    expect(sectionLabel(SECTIONS[1], "desktop")).toBe("Desktop");
+    expect(sectionLabel(SECTIONS[1], "laptop")).toBe("Laptop");
   });
 
   it("has built all laptop tabs, Storage, My Gear, and Settings", () => {

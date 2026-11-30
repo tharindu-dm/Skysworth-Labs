@@ -1,0 +1,12 @@
+[device]
+id = "sony-dualsense"
+name = "Sony DualSense"
+category = "gamepad"
+protocol = "hid_playstation"
+vendor_id = "054c"
+product_ids = ["0ce6", "0df2"]
+
+[capabilities]
+battery_sysfs = true
+led_sysfs = true
+adaptive_triggers = true

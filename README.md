@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="docs/banner.svg" alt="Strike Labs" width="720" />
+  <img src="docs/banner.svg" alt="Skysworth Labs" width="720" />
 </p>
 
-<h1 align="center">Strike Labs</h1>
+<h1 align="center">Skysworth Labs</h1>
 
 <p align="center">
   A local, zero-telemetry Linux hardware &amp; peripheral hub built with Rust, Tauri 2, and Svelte 5.
@@ -16,7 +16,7 @@
 
 ---
 
-Strike Labs unifies peripheral tuning, Bluetooth audio control, external storage backup/mirroring, and laptop power, fan, GPU, and per-app network controls in a single offline desktop application and CLI — with no accounts, no cloud sync, and no telemetry.
+Skysworth Labs unifies peripheral tuning, Bluetooth audio control, external storage backup/mirroring, and laptop power, fan, GPU, and per-app network controls in a single offline desktop application and CLI — with no accounts, no cloud sync, and no telemetry.
 
 > **Unofficial community project.** Not affiliated with, endorsed by, or sponsored by HP, Logitech, Anker/Soundcore, NVIDIA, or Seagate. All product names and trademarks belong to their respective owners.
 
@@ -31,18 +31,18 @@ Strike Labs unifies peripheral tuning, Bluetooth audio control, external storage
 - **Bluetooth Audio & Soundcore (`crates/soundcore`)**
   - Universal BlueZ + PipeWire/PulseAudio headset battery, codec, profile, volume, and mute controls.
   - Soundcore Space Q45 (`A3040`) RFCOMM protocol support for firmware/EQ/paired-device info and Noise Cancelling / Transparency / Normal switching.
-- **Storage Toolkit (`crates/daemon/src/storage.rs`)**
+- **Storage Toolkit (`crates/daemon/src/storage.rs`)** — *untested on real drives*
   - Block device discovery and SMART health via sysfs and UDisks2, plus safe mount and USB bridge power-off (`udisksctl`).
   - Incremental folder mirroring. It refuses unmounted drives and nested folders, and with **delete extra files** on, it also refuses an empty source and a target as wide as your home folder.
   - Scheduled snapshot backups (`Manual`, `Hourly`, `Daily`, `Weekly`) and restore.
-- **Laptop Controls, Network Booster & Telemetry (`crates/rootd`, `crates/daemon`)**
+- **Laptop Controls, Network Center & Telemetry (`crates/rootd`, `crates/daemon`)**
   - **Performance:** `Balanced` / `Performance` switching (`power-profiles-daemon`), Cool mode (25 W Intel RAPL cap with saved-limit restoration), and optional `hp-wmi` Auto/Max fan control.
-  - **Network Booster:** Per-app Ethernet/Wi-Fi routing, app blocking, and live upload/download byte counters via `nftables` + cgroup v2 (`app.slice`), pausing interface pinning automatically when a VPN is active.
-  - **Vitals & Overclock:** CPU, GPU, memory, drive wear/TRIM/SMART metrics, battery health, `sched-ext` & `fwupdmgr` status, and NVIDIA clock and power limit controls via NVML.
+  - **Network Center:** Per-app Ethernet/Wi-Fi routing, app blocking, and live upload/download byte counters via `nftables` + cgroup v2 (`app.slice`), pausing interface pinning automatically when a VPN is active.
+  - **Vitals & Overclock:** CPU, GPU, memory, drive wear/TRIM/SMART metrics, battery health, `sched-ext` & `fwupdmgr` status, and NVIDIA clock and power limit controls via NVML (*GPU tuning is untested on hardware*).
 - **Desktop Integration (`app/`)**
   - System tray (`StatusNotifierItem`), single-instance window toggle, and optional Omen key global shortcut setup on KDE Plasma.
 
-> **Note:** Quit Solaar, Piper, and OpenRGB before running Strike Labs so two tools do not write to the same HID++ device simultaneously.
+> **Note:** Quit Solaar, Piper, and OpenRGB before running Skysworth Labs so two tools do not write to the same HID++ device simultaneously.
 
 ## Prerequisites
 
@@ -56,23 +56,25 @@ See [`CONTRIBUTING.md`](CONTRIBUTING.md#prerequisites) for `apt` and `pacman` in
 
 ### Runtime Dependencies (Optional per Feature)
 
-- `systemd` (user service for `strikelabsd`, socket activation for `strikelabs-rootd`)
+- `systemd` (user service for `skysworthlabsd`, socket activation for `skysworthlabs-rootd`)
 - `power-profiles-daemon`, `nftables` (`nft`), `udisks2` (`udisksctl`), `bluez` (`bluetoothctl`), `pactl` (PipeWire/PulseAudio), `nvidia-smi`, `fwupdmgr`
 
 ## Install and Run
 
+Upgrading from Strike Labs (the earlier name): run both install scripts below. They copy your settings and backups and remove the old programs.
+
 Install the build dependencies above, then:
 
 ```sh
-git clone https://github.com/tharindu-dm/StrikeLabs.git
-cd StrikeLabs
+git clone https://github.com/tharindu-dm/SkysworthLabs.git
+cd SkysworthLabs
 ./install            # release build into ~/.local, enables user service at login
 sudo ./install-root  # installs the allowlisted root helper, systemd socket, and udev rules
 ```
 
 The [installation guide](docs/installation.md) covers prerequisites, verification, updating, and troubleshooting.
 
-Open **Strike Labs** from your application menu (or press the **Omen key** on supported KDE Plasma setups to toggle the window; closing the window minimizes to the tray).
+Open **Skysworth Labs** from your application menu (or press the **Omen key** on supported KDE Plasma setups to toggle the window; closing the window minimizes to the tray).
 
 To uninstall:
 
@@ -83,45 +85,45 @@ sudo ./uninstall-root # restores hardware defaults and removes rootd + udev rule
 
 ## Command Line
 
-`strikelabs` provides a scriptable CLI alongside the desktop app:
+`skysworthlabs` provides a scriptable CLI alongside the desktop app:
 
 ```sh
-strikelabs info                        # show connected HID++ devices and settings (JSON)
-strikelabs backup [dir]                # back up onboard memory from connected devices
-strikelabs restore <dir>               # restore a backup matching the connected device
-strikelabs root-status                 # check strikelabs-rootd status via strikelabsd
-strikelabs performance [cool|balanced|performance]
-strikelabs fan <auto|max>              # hand fans to firmware or run at full speed
-strikelabs network [on|off]            # show or toggle the per-app network booster
-strikelabs vitals                      # CPU, GPU, memory, drive health, top processes (JSON)
-strikelabs gear                        # USB tree, displays, drives, Bluetooth, input (JSON)
-strikelabs headset [ambient <anc|transparency|normal>]
-strikelabs overclock                   # GPU/CPU clocks and power limits (JSON)
-strikelabs settings                    # battery health, firmware updates, scheduler (JSON)
-strikelabs storage                     # drives, mirror jobs, and backup snapshots (JSON)
-strikelabs eject <dev>                 # safely unmount and power off an external drive
+skysworthlabs info                        # show connected HID++ devices and settings (JSON)
+skysworthlabs backup [dir]                # back up onboard memory from connected devices
+skysworthlabs restore <dir>               # restore a backup matching the connected device
+skysworthlabs root-status                 # check skysworthlabs-rootd status via skysworthlabsd
+skysworthlabs performance [cool|balanced|performance]
+skysworthlabs fan <auto|max>              # hand fans to firmware or run at full speed
+skysworthlabs network [on|off]            # show or toggle the per-app Network Center
+skysworthlabs vitals                      # CPU, GPU, memory, drive health, top processes (JSON)
+skysworthlabs gear                        # USB tree, displays, drives, Bluetooth, input (JSON)
+skysworthlabs headset [ambient <anc|transparency|normal>]
+skysworthlabs overclock                   # GPU/CPU clocks and power limits (JSON)
+skysworthlabs settings                    # battery health, firmware updates, scheduler (JSON)
+skysworthlabs storage                     # drives, mirror jobs, and backup snapshots (JSON)
+skysworthlabs eject <dev>                 # safely unmount and power off an external drive
 ```
 
 ## Recovery & Backups
 
-Mouse onboard memory backups are stored in `~/.local/share/strikelabs/backups/`. Before its first write to any device, `strikelabsd` creates `original-<unit-id>/`. To restore:
+Mouse onboard memory backups are stored in `~/.local/share/skysworthlabs/backups/`. Before its first write to any device, `skysworthlabsd` creates `original-<unit-id>/`. To restore:
 
 ```sh
-strikelabs restore ~/.local/share/strikelabs/backups/original-<unit-id>
+skysworthlabs restore ~/.local/share/skysworthlabs/backups/original-<unit-id>
 ```
 
 ## Development & Testing
 
 ```sh
-./dev      # run strikelabsd + Tauri dev window from source (pauses installed user service)
+./dev      # run skysworthlabsd + Tauri dev window from source (pauses installed user service)
 ./check    # format, clippy, Rust tests, Svelte check/tests/build, Tauri checks, packaging tests
 ```
 
 Logs can be inspected with:
 
 ```sh
-journalctl --user -u strikelabsd
-journalctl -u strikelabs-rootd
+journalctl --user -u skysworthlabsd
+journalctl -u skysworthlabs-rootd
 ```
 
 ## Documentation

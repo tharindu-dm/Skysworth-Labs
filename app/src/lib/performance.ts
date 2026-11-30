@@ -1,12 +1,13 @@
+import { formatTemp, type TempUnit } from "./temp";
 import type { FanMode, PerfMode, Performance } from "./types";
 
-export function readings(now: Performance): { label: string; value: string }[] {
-  const text = (value: number | null, unit: string) => (value === null ? "Not available" : `${value} ${unit}`);
+export function readings(now: Performance, unit: TempUnit = "C"): { label: string; value: string }[] {
+  const text = (value: number | null, suffix: string) => (value === null ? "Not available" : `${value} ${suffix}`);
   const fans = now.fans_rpm.length
     ? now.fans_rpm.map((rpm, i) => ({ label: `Fan ${i + 1}`, value: text(rpm, "RPM") }))
     : [{ label: "Fans", value: text(null, "RPM") }];
   return [
-    { label: "Processor", value: text(now.cpu_c, "°C") },
+    { label: "Processor", value: now.cpu_c === null ? "Not available" : formatTemp(now.cpu_c, unit) },
     ...fans,
     { label: "Power limit", value: text(now.limit_w, "W") },
   ];
@@ -28,15 +29,17 @@ export function modeOptions(root: string | null): Option<PerfMode>[] {
       about: "Limits the processor to 25 W. Under load it ran about 25 °C cooler after a minute, and slower.",
       disabled: root !== null,
     },
+    { id: "powersave", label: "Powersave", about: "The system's power-saver profile for quiet, low-draw operation.", disabled: false },
     { id: "balanced", label: "Balanced", about: "The system's balanced power profile.", disabled: false },
     { id: "performance", label: "Performance", about: "The system's performance power profile.", disabled: false },
   ];
 }
 
-export function fanOptions(root: string | null, fanControl = true): Option<FanMode>[] {
+export function fanOptions(root: string | null, fanControl = true, chassis?: "laptop" | "desktop" | "unknown"): Option<FanMode>[] {
   const disabled = root !== null || !fanControl;
+  const host = chassis === "desktop" ? "system's" : "laptop's";
   return [
-    { id: "auto", label: "Auto", about: "The laptop's firmware controls the fans.", disabled },
+    { id: "auto", label: "Auto", about: `The ${host} firmware controls the fans.`, disabled },
     { id: "max", label: "Max", about: "Both fans at full speed. Loud.", disabled },
   ];
 }

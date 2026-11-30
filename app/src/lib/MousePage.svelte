@@ -129,22 +129,28 @@
 </div>
 
 <style>
-  .page { flex: 1; display: grid; grid-template-columns: 56px 330px 1fr; min-height: 0; padding: 0 0 12px 4px; }
+  .page { flex: 1; display: grid; grid-template-columns: 56px minmax(260px, 330px) minmax(0, 1fr); min-height: 0; padding: 0 0 12px 4px; }
   nav { display: flex; flex-direction: column; background: var(--panel); border-radius: 8px 0 0 8px; align-self: start; }
   nav button { height: 56px; background: none; border: none; border-radius: 0; color: var(--dim); display: grid; place-items: center; }
   nav button.selected { background: var(--accent); color: #1a0800; }
-  aside { display: flex; flex-direction: column; min-height: 0; background: var(--panel); border-left: 1px solid #000; border-radius: 0 8px 8px 0; padding: 16px 18px; }
+  aside { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--panel); border-left: 1px solid #000; border-radius: 0 8px 8px 0; padding: 16px 18px; }
   h2 { margin: 0; font-size: 22px; font-weight: 600; }
   .scroll { flex: 1; overflow: hidden auto; min-height: 0; padding: 2px 4px; }
   aside p { color: var(--dim); }
   aside p.warn { color: var(--warn); }
   ul { list-style: none; margin: 0; padding: 0; }
-  li { display: flex; justify-content: space-between; padding: 9px 4px; border-bottom: 1px solid var(--line); }
+  li { display: flex; justify-content: space-between; gap: 8px; padding: 9px 4px; border-bottom: 1px solid var(--line); }
   .dim { color: var(--dim); }
   footer { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
   footer .primary { flex: 1; }
   section { display: flex; flex-direction: column; align-items: center; min-width: 0; min-height: 0; padding: 0 24px; }
   h1 { margin: 4px 0 0; font-size: 20px; text-align: center; }
-  .art { flex: 1; align-self: stretch; min-height: 0; padding: 12px 0; }
+  .art { flex: 1; align-self: stretch; min-height: 240px; padding: 12px 0; }
   .dpi { width: min(560px, 100%); }
+  @media (max-width: 960px) {
+    .page { grid-template-columns: 56px minmax(0, 1fr); grid-template-rows: auto auto; gap: 12px 0; padding: 0 12px 16px; }
+    nav { grid-row: 1; grid-column: 1; }
+    aside { grid-row: 1; grid-column: 2; }
+    section { grid-row: 2; grid-column: 1 / -1; padding: 8px 0 0; }
+  }
 </style>

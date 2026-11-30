@@ -1,5 +1,5 @@
 [package]
-name = "strikelabs-hidpp"
+name = "skysworthlabs-hidpp"
 description = "Logitech HID++ 2.0 discovery, lighting, DPI, and onboard profile backup/restore"
 version.workspace = true
 edition.workspace = true
@@ -15,4 +15,4 @@ serde = { version = "1", features = ["derive"] }
 fake = []
 
 [dev-dependencies]
-strikelabs-hidpp = { path = ".", features = ["fake"] }
+skysworthlabs-hidpp = { path = ".", features = ["fake"] }

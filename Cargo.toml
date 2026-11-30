@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/hidpp", "crates/soundcore", "crates/common", "crates/daemon", "crates/cli", "crates/rootd"]
+members = ["crates/hidpp", "crates/soundcore", "crates/registry", "crates/display", "crates/gamepad", "crates/common", "crates/daemon", "crates/cli", "crates/rootd"]
 
 [workspace.package]
 version = "0.1.0"

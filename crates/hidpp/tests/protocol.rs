@@ -1,11 +1,11 @@
-use strikelabs_hidpp::crc::crc16;
-use strikelabs_hidpp::device::{Device, Error};
-use strikelabs_hidpp::dpi::parse_dpi_list;
-use strikelabs_hidpp::frame::{self, Reply};
-use strikelabs_hidpp::hidraw::supports_long_reports;
-use strikelabs_hidpp::onboard::{self, Description};
-use strikelabs_hidpp::rate::parse_rates;
-use strikelabs_hidpp::transport::MockTransport;
+use skysworthlabs_hidpp::crc::crc16;
+use skysworthlabs_hidpp::device::{Device, Error};
+use skysworthlabs_hidpp::dpi::parse_dpi_list;
+use skysworthlabs_hidpp::frame::{self, Reply};
+use skysworthlabs_hidpp::hidraw::supports_long_reports;
+use skysworthlabs_hidpp::onboard::{self, Description};
+use skysworthlabs_hidpp::rate::parse_rates;
+use skysworthlabs_hidpp::transport::MockTransport;
 
 /// A 20-byte long reply as the device would send it.
 fn reply(index: u8, func_sw: u8, data: &[u8]) -> Vec<u8> {

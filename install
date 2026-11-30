@@ -3,48 +3,52 @@
 # Run again after changing the code. Undo with ./uninstall.
 set -e
 cd "$(dirname "$0")"
-cargo build --release -q -p strikelabs-daemon -p strikelabs-cli -p strikelabs-rootd
+cargo build --release -q -p skysworthlabs-daemon -p skysworthlabs-cli -p skysworthlabs-rootd
 (cd app && pnpm install --frozen-lockfile && pnpm run tauri build --no-bundle)
+cargo build --release -q --manifest-path app/src-tauri/Cargo.toml --bin skysworthlabs-tray
 # Only now that the build worked: take over from an install under an earlier name.
 sh packaging/migrate.sh
 
 bin="$HOME/.local/bin"
 data="${XDG_DATA_HOME:-$HOME/.local/share}"
 units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
-install -Dm755 target/release/strikelabsd "$bin/strikelabsd"
-install -Dm755 target/release/strikelabs "$bin/strikelabs"
-install -Dm755 app/src-tauri/target/release/strikelabs-app "$bin/strikelabs-app"
+install -Dm755 target/release/skysworthlabsd "$bin/skysworthlabsd"
+install -Dm755 target/release/skysworthlabs "$bin/skysworthlabs"
+install -Dm755 app/src-tauri/target/release/skysworthlabs-app "$bin/skysworthlabs-app"
+install -Dm755 app/src-tauri/target/release/skysworthlabs-tray "$bin/skysworthlabs-tray"
 hicolor="$data/icons/hicolor"
-install -Dm644 packaging/icons/strikelabs.svg "$hicolor/scalable/apps/strikelabs.svg"
+install -Dm644 packaging/icons/skysworthlabs.svg "$hicolor/scalable/apps/skysworthlabs.svg"
 for size in 16 24 32 48 64 128 256 512; do
-	install -Dm644 "packaging/icons/$size.png" "$hicolor/${size}x$size/apps/strikelabs.png"
+	install -Dm644 "packaging/icons/$size.png" "$hicolor/${size}x$size/apps/skysworthlabs.png"
 done
 # Tell menus that cached the old list; harmless where there is no cache.
 touch "$hicolor"
 gtk-update-icon-cache -qtf "$hicolor" 2>/dev/null || true
 rm -f "${XDG_CACHE_HOME:-$HOME/.cache}/icon-cache.kcache"
-install -Dm644 packaging/strikelabsd.service "$units/strikelabsd.service"
+install -Dm644 packaging/skysworthlabsd.service "$units/skysworthlabsd.service"
+install -Dm644 packaging/skysworthlabs-tray.service "$units/skysworthlabs-tray.service"
 mkdir -p "$data/applications"
 # Named after the window's app id (the binary), so Plasma shows our icon on it.
-rm -f "$data/applications/strikelabs.desktop"
-cat > "$data/applications/strikelabs-app.desktop" <<DESKTOP
+rm -f "$data/applications/skysworthlabs.desktop"
+cat > "$data/applications/skysworthlabs-app.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
-Name=Strike Labs
+Name=Skysworth Labs
 Comment=Laptop, peripheral, headset and storage controls
-Exec=$bin/strikelabs-app
-Icon=strikelabs
-StartupWMClass=strikelabs-app
+Exec=$bin/skysworthlabs-app
+Icon=skysworthlabs
+StartupWMClass=skysworthlabs-app
 Categories=Settings;HardwareSettings;
 DESKTOP
 update-desktop-database "$data/applications" 2>/dev/null || true
 kbuildsycoca6 2>/dev/null || true
 
 systemctl --user daemon-reload
-systemctl --user enable -q strikelabsd.service
-systemctl --user restart strikelabsd.service
+systemctl --user enable -q skysworthlabsd.service skysworthlabs-tray.service
+systemctl --user restart skysworthlabsd.service
+systemctl --user restart skysworthlabs-tray.service 2>/dev/null || true
 # The app works without the key, so a failure here does not fail the install.
-sh packaging/shortcut.sh install "$HOME/.local/bin/strikelabs-app" ||
+sh packaging/shortcut.sh install "$HOME/.local/bin/skysworthlabs-app" ||
 	echo "The Omen key could not be set up."
 
-echo "Installed. Open Strike Labs from the application menu."
+echo "Installed. Open Skysworth Labs from the application menu."

@@ -1,10 +1,9 @@
 //! Unprivileged system settings: battery health, firmware updates, sched-ext, and preferences.
-use crate::root_client;
+use crate::{dbus, root_client};
 use serde::{Deserialize, Serialize};
+use skysworthlabs_common::{BatteryHealth, FirmwareUpdate, SettingsView};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use strikelabs_common::{BatteryHealth, FirmwareUpdate, SettingsView};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct StoredSettings {
@@ -34,14 +33,16 @@ impl SettingsManager {
         }
         let json = serde_json::to_string_pretty(&StoredSettings { notifications: enabled })
             .map_err(|e| format!("could not encode settings: {e}"))?;
-        fs::write(&self.file, json).map_err(|e| format!("could not save settings: {e}"))?;
+        let tmp = self.file.with_extension("tmp");
+        fs::write(&tmp, json).map_err(|e| format!("could not save settings: {e}"))?;
+        fs::rename(&tmp, &self.file).map_err(|e| format!("could not save settings: {e}"))?;
         self.notifications = enabled;
         Ok(self.read())
     }
 
     pub fn read(&self) -> SettingsView {
-        let battery = read_battery(&self.sys.join("class/power_supply/BAT0"));
-        let (firmware_updates, firmware_error) = read_fwupd();
+        let battery = find_battery(&self.sys);
+        let (firmware_updates, firmware_error) = dbus::get_fwupd_updates();
         let scheduler = read_scheduler(&self.sys);
         let (root_version, root_error) = match &self.root {
             Some(sock) => match root_client::status(sock) {
@@ -60,6 +61,22 @@ impl SettingsManager {
             root_error,
         }
     }
+}
+
+/// Discovers any system battery (`BAT0`, `BAT1`, `BATT`, etc.) via `/sys/class/power_supply/*`.
+pub fn find_battery(sys: &Path) -> Option<BatteryHealth> {
+    let ps = sys.join("class/power_supply");
+    let mut candidates: Vec<PathBuf> = fs::read_dir(&ps)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            fs::read_to_string(p.join("type")).is_ok_and(|t| t.trim() == "Battery")
+                && p.join("capacity").exists()
+        })
+        .collect();
+    candidates.sort();
+    candidates.into_iter().find_map(|dir| read_battery(&dir))
 }
 
 pub fn read_battery(bat_dir: &Path) -> Option<BatteryHealth> {
@@ -86,30 +103,9 @@ pub fn read_battery(bat_dir: &Path) -> Option<BatteryHealth> {
 }
 
 fn read_scheduler(sys: &Path) -> Option<String> {
-    if let Ok(ops) = fs::read_to_string(sys.join("kernel/sched_ext/root/ops")) {
-        let ops = ops.trim();
-        if !ops.is_empty() {
-            return Some(ops.to_string());
-        }
-    }
-    let out = Command::new("timeout").args(["2", "scxctl", "get"]).output().ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    (!s.is_empty()).then_some(s)
-}
-
-fn read_fwupd() -> (Vec<FirmwareUpdate>, Option<String>) {
-    let Ok(out) = Command::new("timeout").args(["5", "fwupdmgr", "get-updates", "--json"]).output() else {
-        return (Vec::new(), Some("fwupdmgr is not available".into()));
-    };
-    // fwupdmgr exits 2 when there are simply no updates available.
-    if !out.status.success() && out.status.code() != Some(2) {
-        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        return (Vec::new(), Some(if err.is_empty() { "fwupdmgr failed".into() } else { err }));
-    }
-    (parse_fwupd_json(&String::from_utf8_lossy(&out.stdout)), None)
+    let ops = fs::read_to_string(sys.join("kernel/sched_ext/root/ops")).ok()?;
+    let ops = ops.trim();
+    (!ops.is_empty()).then(|| ops.to_string())
 }
 
 pub fn parse_fwupd_json(text: &str) -> Vec<FirmwareUpdate> {
@@ -170,6 +166,22 @@ mod tests {
         assert_eq!(bat.capacity_pct, 100);
         assert_eq!(bat.cycle_count, Some(37));
         assert!((bat.health_pct.unwrap() - 95.845).abs() < 0.1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn discovers_non_bat0_power_supply() {
+        let dir = std::env::temp_dir().join(format!("sl-bat-disc-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let bat1 = dir.join("class/power_supply/BAT1");
+        fs::create_dir_all(&bat1).unwrap();
+        fs::write(bat1.join("type"), "Battery\n").unwrap();
+        fs::write(bat1.join("status"), "Discharging\n").unwrap();
+        fs::write(bat1.join("capacity"), "82\n").unwrap();
+
+        let found = find_battery(&dir).unwrap();
+        assert_eq!(found.status, "Discharging");
+        assert_eq!(found.capacity_pct, 82);
         let _ = fs::remove_dir_all(&dir);
     }
 

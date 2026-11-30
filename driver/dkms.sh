@@ -1,5 +1,5 @@
 #!/bin/sh
-# Switch the fan driver between the original 0.0.2 and Strike Labs 0.0.3.
+# Switch the fan driver between the original 0.0.2 and Skysworth Labs 0.0.3.
 # Usage: sudo driver/dkms.sh install | rollback
 # The module parameter force_fan_control_support is never saved to disk.
 set -eu
@@ -51,7 +51,7 @@ if [ "$1" = rollback ]; then
 	exit 0
 fi
 
-command -v snapper >/dev/null && snapper -c root create -d "before Strike Labs driver 0.0.3"
+command -v snapper >/dev/null && snapper -c root create -d "before Skysworth Labs driver 0.0.3"
 # Installing over an earlier install starts from the original again.
 if [ -d "$new" ] || [ ! -f "$old/hp-wmi.c" ]; then
 	restore_original

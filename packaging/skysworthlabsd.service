@@ -1,8 +1,8 @@
 [Unit]
-Description=Strike Labs device service
+Description=Skysworth Labs device service
 
 [Service]
-ExecStart=%h/.local/bin/strikelabsd
+ExecStart=%h/.local/bin/skysworthlabsd
 Restart=on-failure
 RestartSec=2
 

@@ -1,4 +1,9 @@
 //! Laptop readings and mode changes, against a pretend /sys, profile tool and root service.
+use skysworthlabs_common::root::FanMode;
+use skysworthlabs_common::{Command, PerfMode, Performance, Response};
+use skysworthlabs_daemon::performance::{Laptop, Profiles};
+use skysworthlabs_daemon::Service;
+use skysworthlabs_hidpp::fake::FakeDevice;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixListener;
@@ -6,11 +11,6 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use strikelabs_common::root::FanMode;
-use strikelabs_common::{Command, PerfMode, Performance, Response};
-use strikelabs_daemon::performance::{Laptop, Profiles};
-use strikelabs_daemon::Service;
-use strikelabs_hidpp::fake::FakeDevice;
 
 const NOT_INSTALLED: &str = "Root service not installed. Run sudo ./install-root.";
 
@@ -123,6 +123,7 @@ fn readings_come_from_the_machine() {
             fan: Some(FanMode::Auto),
             fan_control: true,
             mode: Some(PerfMode::Balanced),
+            power_profile: Some("balanced".into()),
             limit_w: Some(45),
             root: None,
         }
@@ -147,7 +148,7 @@ fn the_mode_is_what_the_machine_is_doing() {
         ("25000000", "performance", Some(PerfMode::Cool)),
         ("45000000", "performance", Some(PerfMode::Performance)),
         ("45000000", "balanced", Some(PerfMode::Balanced)),
-        ("45000000", "power-saver", None),
+        ("45000000", "power-saver", Some(PerfMode::Powersave)),
     ] {
         machine.sensors(limit);
         *machine.profile.lock().unwrap() = profile.into();

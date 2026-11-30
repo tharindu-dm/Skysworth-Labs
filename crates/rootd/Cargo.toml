@@ -1,6 +1,6 @@
 [package]
-name = "strikelabs-rootd"
-description = "Socket-activated privileged helper for Strike Labs laptop power, fan, GPU, and nftables controls"
+name = "skysworthlabs-rootd"
+description = "Socket-activated privileged helper for Skysworth Labs laptop power, fan, GPU, and nftables controls"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,4 +10,4 @@ publish.workspace = true
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-strikelabs-common = { path = "../common" }
+skysworthlabs-common = { path = "../common" }

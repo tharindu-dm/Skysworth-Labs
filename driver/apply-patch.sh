@@ -1,5 +1,5 @@
 #!/bin/sh
-# Turn a copy of driver 0.0.2 into Strike Labs 0.0.3. Usage: apply-patch.sh <copy>
+# Turn a copy of driver 0.0.2 into Skysworth Labs 0.0.3. Usage: apply-patch.sh <copy>
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 patch -s -d "$1" -p1 --fuzz=0 <"$here/fan-release.patch"

@@ -1,0 +1,35 @@
+# Maintainer: Skysworth Labs Contributors
+pkgname=skysworthlabs
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Local, zero-telemetry Linux hardware & peripheral orchestration suite"
+arch=('x86_64')
+url="https://github.com/tharindu-dm/SkysworthLabs"
+license=('MIT')
+depends=('gtk3' 'webkit2gtk-4.1' 'dbus' 'libudev.so' 'nftables' 'udisks2' 'bluez')
+makedepends=('cargo' 'nodejs' 'pnpm')
+optdepends=(
+  'power-profiles-daemon: Balanced/Performance profile switching'
+  'nvidia-utils: NVIDIA GPU telemetry & tuning via NVML'
+  'fwupd: Firmware update checks'
+)
+
+build() {
+  cd "$startdir/../.."
+  cargo build --release --locked -p skysworthlabs-daemon -p skysworthlabs-cli -p skysworthlabs-rootd
+  pnpm --dir app install --frozen-lockfile
+  pnpm --dir app run tauri build --no-bundle
+  cargo build --release --locked --manifest-path app/src-tauri/Cargo.toml --bin skysworthlabs-tray
+}
+
+package() {
+  cd "$startdir/../.."
+  install -Dm755 target/release/skysworthlabsd "$pkgdir/usr/bin/skysworthlabsd"
+  install -Dm755 target/release/skysworthlabs "$pkgdir/usr/bin/skysworthlabs"
+  install -Dm755 app/src-tauri/target/release/skysworthlabs-app "$pkgdir/usr/bin/skysworthlabs-app"
+  install -Dm755 app/src-tauri/target/release/skysworthlabs-tray "$pkgdir/usr/bin/skysworthlabs-tray"
+  install -Dm755 target/release/skysworthlabs-rootd "$pkgdir/usr/lib/skysworthlabs/skysworthlabs-rootd"
+  install -Dm644 packaging/70-skysworthlabs.rules "$pkgdir/usr/lib/udev/rules.d/70-skysworthlabs.rules"
+  install -Dm644 packaging/io.skysworthlabs.rootd.policy "$pkgdir/usr/share/polkit-1/actions/io.skysworthlabs.rootd.policy"
+  install -Dm644 packaging/icons/skysworthlabs.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/skysworthlabs.svg"
+}

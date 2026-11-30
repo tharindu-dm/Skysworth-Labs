@@ -1,8 +1,10 @@
 # Storage Toolkit
 
+> **Untested:** these operations have not been tested on real drives.
+
 Drive health, mirroring, and backups in `crates/daemon/src/storage.rs`. They work with any Linux block device (external USB HDDs/SSDs, NVMe, SATA, SD/MMC).
 
-Jobs are saved in `storage.json` in the Strike Labs data folder. If that file cannot be read, it is renamed to `storage.json.bad-<time>` instead of being overwritten.
+Jobs are saved in `storage.json` in the Skysworth Labs data folder. If that file cannot be read, it is renamed to `storage.json.bad-<time>` instead of being overwritten.
 
 1. **Drive Discovery & SMART Health:**
    - Enumerates `/sys/block/{sd*,nvme*,mmcblk*}`, `/proc/mounts` (decoding octal space escapes such as `\040`), USB `idVendor:idProduct`, rotational type (`SSD` vs `HDD`), and `statvfs` capacity.
@@ -14,11 +16,12 @@ Jobs are saved in `storage.json` in the Strike Labs data folder. If that file ca
    - One-way incremental sync from a source directory to a target directory. Source and target must be full paths, and neither may lie inside the other.
    - A file is copied again when its size differs or its modification time differs by more than 2 seconds (exFAT/FAT32 granularity). Copies keep the source's modification time, go through a temporary file, and skip symlinks.
    - **Mount Safety Guard:** Paths under `/run/media/`, `/media/`, or `/mnt/` must be on a mounted drive, so an unplugged drive is never written to, or read as an empty source.
-   - **Delete extra files (`delete_extra`)** removes everything in the target that the source does not have, **including files that were there before the first run**. It is refused when the source is empty, or when the target is `/`, your home folder, or a folder containing it. `StrikeLabs-Backups` folders are kept.
-   - Supports manual **Sync Now** and background **Auto-sync** intervals in `strikelabsd`.
+   - **Delete extra files (`delete_extra`)** removes everything in the target that the source does not have, **including files that were there before the first run**. It is refused when the source is empty, or when the target is `/`, your home folder, or a folder containing it. `SkysworthLabs-Backups` and `StrikeLabs-Backups` folders are kept.
+   - Supports manual **Sync Now** and background **Auto-sync** intervals in `skysworthlabsd`.
 4. **Scheduled Backup & Restore (`BackupJob`):**
    - Supports `Manual`, `Hourly`, `Daily`, and `Weekly` snapshot schedules.
-   - Writes a full copy to `<target>/StrikeLabs-Backups/<job-id>/<timestamp>/` with a `manifest.json`. A snapshot that fails part way is removed.
+   - Writes a full copy to `<target>/SkysworthLabs-Backups/<job-id>/<timestamp>/` with a `manifest.json`. A snapshot that fails part way is removed.
+   - Snapshots in `StrikeLabs-Backups/` (the project's earlier name) are still listed, restored and never pruned. New ones go to `SkysworthLabs-Backups/`.
    - Restores a snapshot to the original folder or a chosen destination.
    - Old snapshots are never removed automatically, so watch the free space on the target.
    - Symlinks and file ownership are not backed up.

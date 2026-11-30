@@ -55,7 +55,7 @@ impl Effect {
         b
     }
 
-    /// `None` for effects Strike Labs does not know.
+    /// `None` for effects Skysworth Labs does not know.
     pub fn decode(b: &[u8; BLOCK]) -> Option<Self> {
         let color = [b[1], b[2], b[3]];
         // A stored brightness of 0 means full brightness.

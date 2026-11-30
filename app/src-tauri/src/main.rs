@@ -1,13 +1,13 @@
-//! The window. All device access goes through strikelabsd.
+//! The window. All device access goes through skysworthlabsd.
 mod instance;
 mod tray;
 
 use gtk::prelude::GtkWindowExt;
 use instance::{Action, Claim, Request};
+use skysworthlabs_common::{call, Command, Response, State};
 use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
-use strikelabs_common::{call, Command, Response, State};
 use tauri::{AppHandle, Manager, WindowEvent};
 
 #[tauri::command(async)]
@@ -45,9 +45,9 @@ fn hub(command: Command) -> Result<Response, String> {
 
 fn unreachable_service(e: &std::io::Error) -> String {
     if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) {
-        "The Strike Labs service is not running.".into()
+        "The Skysworth Labs service is not running.".into()
     } else {
-        format!("Could not talk to the Strike Labs service: {e}")
+        format!("Could not talk to the Skysworth Labs service: {e}")
     }
 }
 
@@ -82,7 +82,7 @@ fn main() {
     let token = std::env::var("XDG_ACTIVATION_TOKEN").ok();
     let request =
         if std::env::args().any(|a| a == "--toggle") { Request::Toggle(token) } else { Request::Show(token) };
-    let socket = std::env::var_os("XDG_RUNTIME_DIR").map(|d| PathBuf::from(d).join("strikelabs-ui.sock"));
+    let socket = std::env::var_os("XDG_RUNTIME_DIR").map(|d| PathBuf::from(d).join("skysworthlabs-ui.sock"));
     let listener = match socket.map(|path| instance::claim(&path, &request)) {
         Some(Ok(Claim::Handed)) => return,
         Some(Ok(Claim::Ours(listener))) => Some(listener),
@@ -94,6 +94,9 @@ fn main() {
         None => None,
     };
 
+    let tray_managed =
+        std::env::var_os("SKY_TRAY_MANAGED").is_some() || std::env::args().any(|a| a == "--no-tray");
+
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![daemon, hub])
         .setup(move |app| {
@@ -101,27 +104,29 @@ fn main() {
                 let handle = app.handle().clone();
                 instance::serve(listener, move |request| later(&handle, request));
             }
-            let handle = app.handle().clone();
-            let shown = tray::start(move |event| match event {
-                tray::Event::Window(request) => later(&handle, request),
-                tray::Event::Quit => handle.exit(0),
-            });
-            if let Some(window) = app.get_webview_window("main") {
-                let hider = window.clone();
-                window.on_window_event(move |event| {
-                    // Close to the tray, but only while there is a tray to come back from.
-                    if let WindowEvent::CloseRequested { api, .. } = event {
-                        if shown.load(Ordering::Relaxed) {
-                            api.prevent_close();
-                            if let Err(e) = hider.hide() {
-                                eprintln!("could not hide the window: {e}");
+            if !tray_managed {
+                let handle = app.handle().clone();
+                let shown = tray::start(move |event| match event {
+                    tray::Event::Window(request) => later(&handle, request),
+                    tray::Event::Quit => handle.exit(0),
+                });
+                if let Some(window) = app.get_webview_window("main") {
+                    let hider = window.clone();
+                    window.on_window_event(move |event| {
+                        // Close to the tray, but only while there is a tray to come back from.
+                        if let WindowEvent::CloseRequested { api, .. } = event {
+                            if shown.load(Ordering::Relaxed) {
+                                api.prevent_close();
+                                if let Err(e) = hider.hide() {
+                                    eprintln!("could not hide the window: {e}");
+                                }
                             }
                         }
-                    }
-                });
+                    });
+                }
             }
             Ok(())
         })
         .run(tauri::generate_context!())
-        .expect("failed to start Strike Labs");
+        .expect("failed to start Skysworth Labs");
 }

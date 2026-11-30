@@ -5,9 +5,12 @@
   import Segmented from "../ui/Segmented.svelte";
   import { performance as ask, vitals as askVitals } from "./daemon";
   import { fanOptions, modeOptions, readings } from "./performance";
-  import type { LaptopCommand, Performance, Vitals } from "./types";
+  import { getTempUnit } from "./temp.svelte";
+  import type { ChassisKind, LaptopCommand, Performance, Vitals } from "./types";
   import { cpuDetail, formatGb, gpuDetail, memoryPct } from "./vitals";
   import { watch } from "./watch";
+
+  let { chassis }: { chassis?: ChassisKind } = $props();
 
   let now = $state<Performance | null>(null);
   let vitals = $state<Vitals | null>(null);
@@ -15,6 +18,7 @@
   let busy = $state(false);
   let page: ReturnType<typeof watch<Performance>>;
   let vitalsPage: ReturnType<typeof watch<Vitals>>;
+  const unit = $derived(getTempUnit());
 
   async function change(command: LaptopCommand) {
     busy = true;
@@ -32,12 +36,12 @@
   });
 
   const modes = $derived(modeOptions(now?.root ?? null));
-  const fans = $derived(fanOptions(now?.root ?? null, now?.fan_control ?? false));
+  const fans = $derived(fanOptions(now?.root ?? null, now?.fan_control ?? false, chassis));
 </script>
 
 {#if error}<p class="banner" role="alert">{error}</p>{/if}
 {#if !now}
-  {#if !error}<p class="empty">Reading the laptop…</p>{/if}
+  {#if !error}<p class="empty">Reading system telemetry…</p>{/if}
 {:else}
   {#if now.root}<p class="banner">{now.root}</p>{/if}
   <div class="grid">
@@ -61,7 +65,7 @@
     <div class="wide">
       <Card>
         <dl>
-          {#each readings(now) as reading (reading.label)}
+          {#each readings(now, unit) as reading (reading.label)}
             <div><dt>{reading.label}</dt><dd>{reading.value}</dd></div>
           {/each}
         </dl>
@@ -88,11 +92,11 @@
 {/if}
 
 <style>
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; padding: 0 24px 24px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 14px; padding: 0 24px 24px; }
   .wide { grid-column: 1 / -1; }
-  .gauges { display: flex; flex-wrap: wrap; justify-content: space-around; gap: 24px; padding: 6px 0; }
+  .gauges { display: flex; flex-wrap: wrap; justify-content: space-around; gap: 20px; padding: 6px 0; }
   h2 { margin: 0 0 12px; font-size: 15px; }
-  dl { display: flex; flex-wrap: wrap; gap: 36px; margin: 0; }
+  dl { display: flex; flex-wrap: wrap; gap: 16px 32px; margin: 0; }
   dt { font-size: 12px; color: var(--dim); }
   dd { margin: 0; font-size: 22px; }
   ul { margin: 14px 0 0; padding: 0; list-style: none; color: var(--dim); }

@@ -4,7 +4,7 @@
 
   let { zones, unknown, onchange }: {
     zones: Effect[];
-    /** True if the stored effect is one Strike Labs does not know. */
+    /** True if the stored effect is one Skysworth Labs does not know. */
     unknown: boolean;
     onchange: (zones: Effect[]) => void;
   } = $props();
@@ -15,7 +15,7 @@
 </script>
 
 {#if unknown}
-  <p>This profile uses an effect Strike Labs does not know. Saving replaces it.</p>
+  <p>This profile uses an effect Skysworth Labs does not know. Saving replaces it.</p>
 {/if}
 <label class="both">
   <input type="checkbox" checked={both}

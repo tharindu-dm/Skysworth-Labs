@@ -1,8 +1,17 @@
 # Changelog
 
-All notable changes to Strike Labs will be documented in this file.
+All notable changes to Skysworth Labs will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Changed
+
+- Renamed the project from Strike Labs to **Skysworth Labs**: app, command (`skysworthlabs`), services, crates and folders. The install scripts take over an existing Strike Labs install.
+- New backup snapshots go to `SkysworthLabs-Backups/`; older `StrikeLabs-Backups/` snapshots are still listed, restored and never pruned.
+- Renamed Network Booster to **Network Center**.
+- The Storage and Overclock pages now say they are untested.
 
 ## [0.1.0] - 2026-11-30
 

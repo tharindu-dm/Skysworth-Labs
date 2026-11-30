@@ -6,24 +6,24 @@ if [ -z "$dest" ] && [ "$(id -u)" != 0 ]; then
 	echo "uninstall-root: run with sudo" >&2
 	exit 1
 fi
-binary="$dest/usr/local/lib/strikelabs/strikelabs-rootd"
+binary="$dest/usr/local/lib/skysworthlabs/skysworthlabs-rootd"
 # Stopped first, the socket before the service, so nothing changes the laptop again
 # while it is being handed back.
 if [ -z "$dest" ]; then
-	systemctl disable -q --now strikelabs-rootd.socket 2>/dev/null
-	systemctl stop strikelabs-rootd.service 2>/dev/null
+	systemctl disable -q --now skysworthlabs-rootd.socket 2>/dev/null
+	systemctl stop skysworthlabs-rootd.service 2>/dev/null
 fi
 if [ -x "$binary" ]; then
 	"$binary" --restore --teardown ||
 		echo "uninstall-root: restoring failed; reboot if the fans or network stay changed" >&2
 fi
-rm -f "$binary" "$dest/etc/strikelabs/rootd.json" \
-	"$dest/etc/systemd/system/strikelabs-rootd.service" \
-	"$dest/etc/systemd/system/strikelabs-rootd.socket" \
-	"$dest/etc/udev/rules.d/70-strikelabs.rules"
-rmdir "$dest/usr/local/lib/strikelabs" "$dest/etc/strikelabs" 2>/dev/null
+rm -f "$binary" "$dest/etc/skysworthlabs/rootd.json" \
+	"$dest/etc/systemd/system/skysworthlabs-rootd.service" \
+	"$dest/etc/systemd/system/skysworthlabs-rootd.socket" \
+	"$dest/etc/udev/rules.d/70-skysworthlabs.rules"
+rmdir "$dest/usr/local/lib/skysworthlabs" "$dest/etc/skysworthlabs" 2>/dev/null
 if [ -z "$dest" ]; then
 	systemctl daemon-reload
 	udevadm control --reload
 fi
-echo "Removed the Strike Labs root service."
+echo "Removed the Skysworth Labs root service."

@@ -1,9 +1,9 @@
 //! Unprivileged hardware inventory for the My Gear page.
+use crate::dbus;
+use skysworthlabs_common::{BluetoothDevice, DisplayInfo, DriveInfo, Gear, InputDevice, UsbNode};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use strikelabs_common::{BluetoothDevice, DisplayInfo, DriveInfo, Gear, InputDevice, UsbNode};
 
 pub struct GearReader {
     sys: PathBuf,
@@ -142,14 +142,19 @@ impl GearReader {
 }
 
 fn known_page(vid: &str, pid: &str, name: &str) -> Option<String> {
+    let reg = skysworthlabs_registry::Registry::load(None);
+    if let Some(desc) = reg.lookup_usb(vid, pid) {
+        if let Some(route) = &desc.device.route {
+            return Some(route.clone());
+        }
+    }
     if !vid.eq_ignore_ascii_case("046d") {
         return None;
     }
-    let pid = pid.to_ascii_lowercase();
     let lower = name.to_ascii_lowercase();
-    if pid == "c08b" || lower.contains("mouse") {
+    if lower.contains("mouse") {
         Some("#/mouse".to_string())
-    } else if pid == "c33c" || lower.contains("keyboard") {
+    } else if lower.contains("keyboard") {
         Some("#/keyboard".to_string())
     } else {
         None
@@ -261,20 +266,10 @@ pub fn parse_input_devices(text: &str) -> Vec<InputDevice> {
 }
 
 fn read_bluetooth() -> Vec<BluetoothDevice> {
-    let Ok(all) = Command::new("timeout").args(["3", "bluetoothctl", "devices"]).output() else {
-        return Vec::new();
-    };
-    if !all.status.success() {
-        return Vec::new();
-    }
-    let connected_out = Command::new("timeout")
-        .args(["3", "bluetoothctl", "devices", "Connected"])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-        .unwrap_or_default();
-    parse_bluetoothctl(&String::from_utf8_lossy(&all.stdout), &connected_out)
+    dbus::list_bluez_devices()
+        .into_iter()
+        .map(|d| BluetoothDevice { mac: d.mac, name: d.name, connected: d.connected })
+        .collect()
 }
 
 pub fn parse_bluetoothctl(all: &str, connected: &str) -> Vec<BluetoothDevice> {

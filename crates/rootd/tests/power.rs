@@ -1,9 +1,9 @@
 //! The fan switch and the cool power limit, against a pretend /sys.
+use skysworthlabs_common::root::{FanMode, RootResponse};
+use skysworthlabs_rootd::{handle_line, power::Power, Controls};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
-use strikelabs_common::root::{FanMode, RootResponse};
-use strikelabs_rootd::{handle_line, power::Power, Controls};
 
 struct Machine {
     sys: PathBuf,
@@ -14,7 +14,7 @@ impl Machine {
     fn new() -> Self {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let root = std::env::temp_dir().join(format!("strikelabs-power-{}-{n}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("skysworthlabs-power-{}-{n}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let machine = Self { sys: root.join("sys"), run: root.join("run") };
         for dir in ["class/hwmon/hwmon4", "class/powercap/intel-rapl:0"] {

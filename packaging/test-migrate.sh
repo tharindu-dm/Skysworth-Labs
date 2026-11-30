@@ -37,17 +37,22 @@ if [ -e "$bin/\$unit" ]; then state=files-present; else state=files-gone; fi
 echo "\$* \$state" >>"$root/systemctl.log"
 STUB
 	chmod +x "$root/stub/systemctl"
+	# No test may reach the real Plasma settings.
+	printf '#!/bin/sh\necho "$*" >>"%s"\n' "$root/kwrite.log" >"$root/stub/kwriteconfig6"
+	printf '#!/bin/sh\n' >"$root/stub/kbuildsycoca6"
+	chmod +x "$root/stub/kwriteconfig6" "$root/stub/kbuildsycoca6"
+	: >"$root/kwrite.log"
 	: >"$root/systemctl.log"
 }
 migrate() { PATH="$root/stub:$PATH" sh "$here/migrate.sh"; }
 
-for name in victuslabs localhub; do
+for name in strikelabs victuslabs localhub; do
 	setup "$name"
 	check "$name: migration succeeds" migrate
 	check "$name: old service is disabled before its files go" grep -qx -- "--user disable --now ${name}d.service files-present" "$root/systemctl.log"
-	check "$name: original mouse backup copied" cmp "$data/strikelabs/backups/original-AAAA/manifest.json" "$data/$name/backups/original-AAAA/manifest.json"
-	check "$name: manual backup copied" cmp "$data/strikelabs/backups/only-$name/manifest.json" "$data/$name/backups/only-$name/manifest.json"
-	check "$name: keyboard lighting copied" cmp "$config/strikelabs/keyboard.json" "$config/$name/keyboard.json"
+	check "$name: original mouse backup copied" cmp "$data/skysworthlabs/backups/original-AAAA/manifest.json" "$data/$name/backups/original-AAAA/manifest.json"
+	check "$name: manual backup copied" cmp "$data/skysworthlabs/backups/only-$name/manifest.json" "$data/$name/backups/only-$name/manifest.json"
+	check "$name: keyboard lighting copied" cmp "$config/skysworthlabs/keyboard.json" "$config/$name/keyboard.json"
 	check "$name: original backup still at the old place" grep -qx "original $name" "$data/$name/backups/original-AAAA/manifest.json"
 	check "$name: old keyboard file still there" grep -qx "lights $name" "$config/$name/keyboard.json"
 	for f in "$bin/${name}d" "$bin/$name" "$bin/$name-app" "$data/applications/$name.desktop" \
@@ -61,23 +66,44 @@ for name in victuslabs localhub; do
 	check "$name: second run leaves systemd alone" [ ! -s "$root/systemctl.log" ]
 done
 
+setup strikelabs
+for f in storage.json network.json performance.json settings.json; do echo "$f" >"$config/strikelabs/$f"; done
+for f in "$data/applications/strikelabs-app.desktop" "$data/applications/strikelabs-toggle.desktop" \
+	"$data/icons/hicolor/scalable/apps/strikelabs.svg" "$data/icons/hicolor/48x48/apps/strikelabs.png"; do
+	mkdir -p "$(dirname "$f")"
+	echo old >"$f"
+done
+check "migration from Strike Labs succeeds" migrate
+for f in storage.json network.json performance.json settings.json; do
+	check "Strike Labs $f copied" cmp "$config/skysworthlabs/$f" "$config/strikelabs/$f"
+done
+for f in "$data/applications/strikelabs-app.desktop" "$data/applications/strikelabs-toggle.desktop" \
+	"$data/icons/hicolor/scalable/apps/strikelabs.svg" "$data/icons/hicolor/48x48/apps/strikelabs.png"; do
+	check "removed $f" absent "$f"
+done
+check "the old shortcut gives up its key" grep -q -- '--group strikelabs-toggle.desktop .*--delete' "$root/kwrite.log"
+
+setup strikelabs victuslabs
+check "migration with two earlier names succeeds" migrate
+check "Strike Labs backup is newest and wins" grep -qx 'original strikelabs' "$data/skysworthlabs/backups/original-AAAA/manifest.json"
+
 setup victuslabs localhub
 check "migration from both succeeds" migrate
-check "VictusLabs backup wins" grep -qx 'original victuslabs' "$data/strikelabs/backups/original-AAAA/manifest.json"
-check "VictusLabs lighting wins" grep -qx 'lights victuslabs' "$config/strikelabs/keyboard.json"
-check "VictusLabs-only backup copied" grep -qx 'manual victuslabs' "$data/strikelabs/backups/only-victuslabs/manifest.json"
-check "LocalHub fills the gaps" grep -qx 'manual localhub' "$data/strikelabs/backups/only-localhub/manifest.json"
+check "VictusLabs backup wins" grep -qx 'original victuslabs' "$data/skysworthlabs/backups/original-AAAA/manifest.json"
+check "VictusLabs lighting wins" grep -qx 'lights victuslabs' "$config/skysworthlabs/keyboard.json"
+check "VictusLabs-only backup copied" grep -qx 'manual victuslabs' "$data/skysworthlabs/backups/only-victuslabs/manifest.json"
+check "LocalHub fills the gaps" grep -qx 'manual localhub' "$data/skysworthlabs/backups/only-localhub/manifest.json"
 check "both old services disabled" [ "$(grep -c 'disable --now' "$root/systemctl.log")" = 2 ]
 check "no old program is left" [ -z "$(ls "$bin")" ]
 
 setup victuslabs
-mkdir -p "$data/strikelabs/backups/original-AAAA" "$config/strikelabs"
-echo newer >"$data/strikelabs/backups/original-AAAA/manifest.json"
-echo newer >"$config/strikelabs/keyboard.json"
+mkdir -p "$data/skysworthlabs/backups/original-AAAA" "$config/skysworthlabs"
+echo newer >"$data/skysworthlabs/backups/original-AAAA/manifest.json"
+echo newer >"$config/skysworthlabs/keyboard.json"
 check "migration with newer data succeeds" migrate
-check "existing backup is not overwritten" grep -qx newer "$data/strikelabs/backups/original-AAAA/manifest.json"
-check "existing lighting is not overwritten" grep -qx newer "$config/strikelabs/keyboard.json"
-check "missing backups are still added" grep -qx 'manual victuslabs' "$data/strikelabs/backups/only-victuslabs/manifest.json"
+check "existing backup is not overwritten" grep -qx newer "$data/skysworthlabs/backups/original-AAAA/manifest.json"
+check "existing lighting is not overwritten" grep -qx newer "$config/skysworthlabs/keyboard.json"
+check "missing backups are still added" grep -qx 'manual victuslabs' "$data/skysworthlabs/backups/only-victuslabs/manifest.json"
 
 setup victuslabs # a copy that dies half way, as with a full disk
 cat >"$root/stub/cp" <<'STUB'
@@ -88,11 +114,11 @@ exit 1
 STUB
 chmod +x "$root/stub/cp"
 if migrate >/dev/null 2>&1; then echo "FAIL: a failed copy must stop the migration"; failed=1; fi
-check "no half-copied backups appear" absent "$data/strikelabs/backups"
+check "no half-copied backups appear" absent "$data/skysworthlabs/backups"
 check "old program survives a failed copy" [ -e "$bin/victuslabsd" ]
 rm "$root/stub/cp"
 check "a rerun completes the copy" migrate
-check "backup present after rerun" grep -qx 'original victuslabs' "$data/strikelabs/backups/original-AAAA/manifest.json"
+check "backup present after rerun" grep -qx 'original victuslabs' "$data/skysworthlabs/backups/original-AAAA/manifest.json"
 
 setup
 check "a machine that never had an earlier name is fine" migrate

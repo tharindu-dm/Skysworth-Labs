@@ -1,13 +1,13 @@
 //! Keyboard lighting. The G512 has no memory for it, so the service keeps it
 //! in a file and puts it back on the keyboard when needed.
 use serde::{Deserialize, Serialize};
+use skysworthlabs_common::KeyboardLighting;
+use skysworthlabs_hidpp::device::{Device, Error};
+use skysworthlabs_hidpp::lighting;
+use skysworthlabs_hidpp::transport::Transport;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::Path;
-use strikelabs_common::KeyboardLighting;
-use strikelabs_hidpp::device::{Device, Error};
-use strikelabs_hidpp::lighting;
-use strikelabs_hidpp::transport::Transport;
 
 const SCHEMA: u32 = 1;
 const MAX_KEYS: usize = 160;

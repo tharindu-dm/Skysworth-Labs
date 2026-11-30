@@ -1,9 +1,9 @@
-use strikelabs_hidpp::backup::{read_all_sectors, write_to_dir, Sector};
-use strikelabs_hidpp::crc::crc16;
-use strikelabs_hidpp::device::{Device, Error};
-use strikelabs_hidpp::frame::SOFTWARE_ID as SW;
-use strikelabs_hidpp::onboard::Description;
-use strikelabs_hidpp::transport::MockTransport;
+use skysworthlabs_hidpp::backup::{read_all_sectors, write_to_dir, Sector};
+use skysworthlabs_hidpp::crc::crc16;
+use skysworthlabs_hidpp::device::{Device, Error};
+use skysworthlabs_hidpp::frame::SOFTWARE_ID as SW;
+use skysworthlabs_hidpp::onboard::Description;
+use skysworthlabs_hidpp::transport::MockTransport;
 
 fn reply(index: u8, func_sw: u8, data: &[u8]) -> Vec<u8> {
     let mut r = vec![0x11, 0xFF, index, func_sw];
@@ -56,7 +56,7 @@ fn fails_when_two_reads_disagree() {
 
 #[test]
 fn writes_files_and_never_overwrites_a_backup() {
-    let dir = std::env::temp_dir().join(format!("strikelabs-backup-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("skysworthlabs-backup-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let sectors = vec![Sector { number: 0x0101, data: vec![1, 2, 3], crc_ok: false }];
     write_to_dir(&dir, &sectors, "{}").unwrap();

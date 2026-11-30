@@ -1,12 +1,12 @@
 //! Asking the root service, with answers a person can act on.
+use skysworthlabs_common::root::{call_root, RootCommand, RootResponse, RootStatus};
 use std::io::ErrorKind;
 use std::path::Path;
-use strikelabs_common::root::{call_root, RootCommand, RootResponse, RootStatus};
 
 pub const NOT_INSTALLED: &str = "Root service not installed. Run sudo ./install-root.";
 pub const OUTDATED: &str = "Root service is outdated. Run sudo ./install-root.";
 pub const NO_ACCESS: &str = "No access to the root service. Run sudo ./install-root.";
-pub const NO_ANSWER: &str = "The root service did not answer. Check: systemctl status strikelabs-rootd";
+pub const NO_ANSWER: &str = "The root service did not answer. Check: systemctl status skysworthlabs-rootd";
 
 /// The running root service's version, or why it cannot be used.
 pub fn status(socket: &Path) -> Result<RootStatus, String> {

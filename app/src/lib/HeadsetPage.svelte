@@ -48,7 +48,7 @@
 {#if !now}
   {#if !error}<p class="empty">Reading Bluetooth headset…</p>{/if}
 {:else if !now.mac}
-  <p class="empty">No Bluetooth headset is paired with this laptop.</p>
+  <p class="empty">No Bluetooth headset is paired with this system.</p>
 {:else}
   <div class="grid">
     {#if now.busy_reason}
@@ -159,19 +159,19 @@
 {/if}
 
 <style>
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; padding: 0 24px 24px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 16px; padding: 0 24px 24px; }
   .wide { grid-column: 1 / -1; }
   h2 { margin: 0 0 12px; font-size: 16px; }
   dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; margin: 0; font-size: 13px; }
   dt { color: var(--dim); }
-  dd { margin: 0; font-variant-numeric: tabular-nums; }
+  dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
   .modes { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
-  .vol-row { display: flex; align-items: center; gap: 12px; }
-  .vol-row input[type="range"] { flex: 1; }
+  .vol-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; }
+  .vol-row input[type="range"] { flex: 1 1 140px; min-width: 0; }
   button.active { border-color: var(--accent); color: var(--accent); }
   .list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-  .list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; }
-  .list li div { display: flex; flex-direction: column; }
+  .list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; font-size: 13px; }
+  .list li div { display: flex; flex-direction: column; min-width: 0; }
   .dim { color: var(--dim); font-size: 12px; }
   .tag { font-size: 11px; padding: 2px 8px; border: 1px solid var(--edge); border-radius: 999px; }
   .banner { margin: 0 24px 12px; padding: 10px 14px; border: 1px solid var(--warn); border-radius: var(--radius); color: var(--warn); }

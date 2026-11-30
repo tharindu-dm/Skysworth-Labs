@@ -26,55 +26,63 @@ run() { # run <script> [VAR=value...]
 	shift
 	env DESTDIR="$dest" ROOTD_BIN="$root/fake-rootd" SUDO_UID=1234 SUDO_GID=1235 "$@" sh "$here/$script" 2>"$root/install.log"
 }
-lib="$dest/usr/local/lib/strikelabs" units="$dest/etc/systemd/system" rules="$dest/etc/udev/rules.d"
+lib="$dest/usr/local/lib/skysworthlabs" units="$dest/etc/systemd/system" rules="$dest/etc/udev/rules.d"
 
-oldlib="$dest/usr/local/lib/victuslabs" oldetc="$dest/etc/victuslabs" parked="$dest/var/lib/victuslabs/driver"
-old_install() { # old_install <exit code of the old binary>
+parked="$dest/var/lib/victuslabs/driver"
+old_install() { # old_install <name> <exit code of the old binary>
+	oldlib="$dest/usr/local/lib/$1" oldetc="$dest/etc/$1"
 	mkdir -p "$rules" "$units" "$oldlib" "$oldetc" "$parked"
-	cat >"$oldlib/victuslabs-rootd" <<STUB
+	cat >"$oldlib/$1-rootd" <<STUB
 #!/bin/sh
-if [ -e "$units/victuslabs-rootd.service" ]; then state=files-present; else state=files-gone; fi
+if [ -e "$units/$1-rootd.service" ]; then state=files-present; else state=files-gone; fi
 echo "\$* \$state" >>"$root/old-rootd.log"
-exit $1
+exit $2
 STUB
-	chmod +x "$oldlib/victuslabs-rootd"
+	chmod +x "$oldlib/$1-rootd"
 	echo old >"$oldetc/rootd.json"
-	for f in "$units/victuslabs-rootd.service" "$units/victuslabs-rootd.socket" \
-		"$rules/70-victuslabs.rules" "$rules/70-localhub.rules" "$parked/hp-wmi.c"; do
+	for f in "$units/$1-rootd.service" "$units/$1-rootd.socket" "$rules/70-$1.rules" "$parked/hp-wmi.c"; do
 		echo old >"$f"
 	done
 	: >"$root/old-rootd.log"
 }
-old_gone() {
-	for f in "$oldlib" "$oldetc" "$units/victuslabs-rootd.service" "$units/victuslabs-rootd.socket" \
-		"$rules/70-victuslabs.rules" "$rules/70-localhub.rules"; do
+old_gone() { # old_gone <name>
+	for f in "$dest/usr/local/lib/$1" "$dest/etc/$1" "$units/$1-rootd.service" \
+		"$units/$1-rootd.socket" "$rules/70-$1.rules"; do
 		check "removed ${f#"$dest"}" absent "$f"
 	done
 }
 
-old_install 1
-check "install succeeds when the old restore fails" run install-root
-check "the failed restore is reported" sh -c "grep -q 'restoring failed' '$root/install.log'"
-old_gone
+for name in strikelabs victuslabs; do
+	rm -rf "$dest"
+	old_install "$name" 1
+	check "$name: install succeeds when the old restore fails" run install-root
+	check "$name: the failed restore is reported" sh -c "grep -q 'restoring failed' '$root/install.log'"
+	old_gone "$name"
 
+	rm -rf "$dest"
+	old_install "$name" 0
+	check "$name: install succeeds" run install-root
+	check "$name: the old service hands the laptop back first" grep -qx -- '--restore --teardown files-present' "$root/old-rootd.log"
+	old_gone "$name"
+	check "$name: the parked fan driver is untouched" grep -qx old "$parked/hp-wmi.c"
+done
 rm -rf "$dest"
-old_install 0
-check "install succeeds" run install-root
-check "the old service hands the laptop back first" grep -qx -- '--restore --teardown files-present' "$root/old-rootd.log"
-old_gone
-check "the parked fan driver is untouched" grep -qx old "$parked/hp-wmi.c"
-check "binary installed 0755" mode "$lib/strikelabs-rootd" 755
-check "config installed 0644" mode "$dest/etc/strikelabs/rootd.json" 644
-check "config names the user" [ "$(cat "$dest/etc/strikelabs/rootd.json" 2>/dev/null)" = '{"allowed_uid": 1234}' ]
-check "service unit 0644" mode "$units/strikelabs-rootd.service" 644
-check "socket unit 0644" mode "$units/strikelabs-rootd.socket" 644
-check "socket belongs to the user's group" grep -qx 'SocketGroup=1235' "$units/strikelabs-rootd.socket"
-check "socket is closed to others" grep -qx 'SocketMode=0660' "$units/strikelabs-rootd.socket"
+mkdir -p "$rules"
+echo old >"$rules/70-localhub.rules"
+check "install over a LocalHub rule succeeds" run install-root
+check "the LocalHub rule is removed" absent "$rules/70-localhub.rules"
+check "binary installed 0755" mode "$lib/skysworthlabs-rootd" 755
+check "config installed 0644" mode "$dest/etc/skysworthlabs/rootd.json" 644
+check "config names the user" [ "$(cat "$dest/etc/skysworthlabs/rootd.json" 2>/dev/null)" = '{"allowed_uid": 1234}' ]
+check "service unit 0644" mode "$units/skysworthlabs-rootd.service" 644
+check "socket unit 0644" mode "$units/skysworthlabs-rootd.socket" 644
+check "socket belongs to the user's group" grep -qx 'SocketGroup=1235' "$units/skysworthlabs-rootd.socket"
+check "socket is closed to others" grep -qx 'SocketMode=0660' "$units/skysworthlabs-rootd.socket"
 check "no placeholder left" refused grep -rq '@GROUP@' "$dest/etc"
-check "there are commands to run" grep -q '^Exec' "$units/strikelabs-rootd.service"
-check "root only runs the installed binary" refused sh -c "grep '^Exec' '$units/strikelabs-rootd.service' | grep -qv '^Exec[A-Za-z]*=/usr/local/lib/strikelabs/strikelabs-rootd'"
+check "there are commands to run" grep -q '^Exec' "$units/skysworthlabs-rootd.service"
+check "root only runs the installed binary" refused sh -c "grep '^Exec' '$units/skysworthlabs-rootd.service' | grep -qv '^Exec[A-Za-z]*=/usr/local/lib/skysworthlabs/skysworthlabs-rootd'"
 check "nothing is writable by group or others" [ -z "$(find "$dest" -perm /022 2>/dev/null)" ]
-check "new udev rule installed" cmp "$rules/70-strikelabs.rules" "$here/packaging/70-strikelabs.rules"
+check "new udev rule installed" cmp "$rules/70-skysworthlabs.rules" "$here/packaging/70-skysworthlabs.rules"
 check "reinstall succeeds" run install-root
 check "reinstall has nothing old to report" refused grep -q . "$root/install.log"
 
@@ -96,7 +104,7 @@ check "install again" run install-root
 : >"$root/rootd.log"
 check "removal succeeds" run uninstall-root
 check "fans and network are restored before removal" grep -qx -- '--restore --teardown' "$root/rootd.log"
-check "no Strike Labs file is left" [ -z "$(find "$dest" -name '*strikelabs*' -o -name rootd.json 2>/dev/null)" ]
+check "no Skysworth Labs file is left" [ -z "$(find "$dest" -name '*skysworthlabs*' -o -name rootd.json 2>/dev/null)" ]
 check "removal twice is fine" run uninstall-root
 
 [ "$failed" = 0 ] && echo "root install tests passed"

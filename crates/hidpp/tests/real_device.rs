@@ -1,5 +1,5 @@
 //! Regression tests against onboard memory read from the real G502 Hero.
-use strikelabs_hidpp::onboard::{crc_ok, parse_directory, Profile};
+use skysworthlabs_hidpp::onboard::{crc_ok, parse_directory, Profile};
 
 const DIRECTORY: &[u8] = include_bytes!("fixtures/sector-0000.bin");
 const PROFILE_2: &[u8] = include_bytes!("fixtures/sector-0002.bin");

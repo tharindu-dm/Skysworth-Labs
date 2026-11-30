@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Strike Labs",
+  "productName": "Skysworth Labs",
   "version": "0.1.0",
-  "identifier": "local.strikelabs.app",
+  "identifier": "local.skysworthlabs.app",
   "build": {
     "beforeDevCommand": "pnpm dev",
     "devUrl": "http://localhost:1420",
@@ -10,7 +10,7 @@
     "frontendDist": "../dist"
   },
   "app": {
-    "windows": [{ "title": "Strike Labs", "width": 1280, "height": 780, "minWidth": 1060, "minHeight": 600 }],
+    "windows": [{ "title": "Skysworth Labs", "width": 1280, "height": 780, "minWidth": 1060, "minHeight": 600 }],
     "security": {
       "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost"
     }

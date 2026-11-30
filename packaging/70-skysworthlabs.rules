@@ -1,0 +1,14 @@
+# Rootless logged-in seat access (`uaccess`) for supported hardware interfaces.
+# Install: sudo cp packaging/70-skysworthlabs.rules /etc/udev/rules.d/ && sudo udevadm control --reload && sudo udevadm trigger
+
+# Logitech HID++ (USB + Bluetooth)
+ACTION!="remove", KERNEL=="hidraw*", ATTRS{idVendor}=="046d", TAG+="uaccess"
+ACTION!="remove", KERNEL=="hidraw*", ENV{HID_ID}=="*:0000046D:*", TAG+="uaccess"
+
+# Sony DualSense / DualShock HID
+ACTION!="remove", KERNEL=="hidraw*", ATTRS{idVendor}=="054c", TAG+="uaccess"
+ACTION!="remove", KERNEL=="hidraw*", ENV{HID_ID}=="*:0000054C:*", TAG+="uaccess"
+
+# External display DDC/CI over I2C (GPU/DRM-attached i2c-dev adapters)
+ACTION!="remove", SUBSYSTEM=="i2c-dev", KERNEL=="i2c-[0-9]*", ATTRS{class}=="0x030000", TAG+="uaccess"
+ACTION!="remove", SUBSYSTEM=="i2c-dev", KERNEL=="i2c-[0-9]*", ATTRS{class}=="0x030200", TAG+="uaccess"

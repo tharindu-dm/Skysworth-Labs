@@ -22,7 +22,7 @@ import type {
   VitalsCommand,
 } from "./types";
 
-/** Sends one command to strikelabsd; rejects with a readable message. */
+/** Sends one command to skysworthlabsd; rejects with a readable message. */
 export function send(command: Exclude<Command, Preview>): Promise<State> {
   return invoke<State>("daemon", { command });
 }

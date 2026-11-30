@@ -10,9 +10,9 @@ fi
 file=$(mktemp)
 trap 'rm -f "$file"' EXIT
 uid=$(id -u)
-cargo run -q -p strikelabs-rootd --example ruleset -- /sys/fs/cgroup "$uid" >"$file"
+cargo run -q -p skysworthlabs-rootd --example ruleset -- /sys/fs/cgroup "$uid" >"$file"
 if grep -q 'socket cgroupv2' "$file"; then
-	unshare -rn sh -c 'nft -f "$1" && nft -f "$1" && nft -j list counters table inet strikelabs >/dev/null' sh "$file"
+	unshare -rn sh -c 'nft -f "$1" && nft -f "$1" && nft -j list counters table inet skysworthlabs >/dev/null' sh "$file"
 	echo "ruleset load test passed ($(grep -c 'counter up_' "$file") apps)"
 else
 	echo "ruleset load test skipped: no app groups are running"

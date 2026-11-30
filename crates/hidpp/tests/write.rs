@@ -1,7 +1,7 @@
 //! The write path, against a simulated mouse holding the real memory contents.
-use strikelabs_hidpp::device::{Device, Error};
-use strikelabs_hidpp::fake::FakeDevice;
-use strikelabs_hidpp::onboard::{self, Profile, ProfileSettings};
+use skysworthlabs_hidpp::device::{Device, Error};
+use skysworthlabs_hidpp::fake::FakeDevice;
+use skysworthlabs_hidpp::onboard::{self, Profile, ProfileSettings};
 
 const RATES: &[u8] = &[1, 2, 4, 8];
 
@@ -68,7 +68,7 @@ fn writes_a_sector_with_a_partial_last_chunk() {
     let mut device = Device::new(FakeDevice::with_sector_size(255));
     let d = onboard::description(&mut device).unwrap();
     let mut data = vec![0x42; 253];
-    let crc = strikelabs_hidpp::crc::crc16(&data);
+    let crc = skysworthlabs_hidpp::crc::crc16(&data);
     data.extend_from_slice(&crc.to_be_bytes());
     onboard::write_sector(&mut device, &d, 3, &data).unwrap();
     assert_eq!(device.transport().sector(3), data);
@@ -107,10 +107,10 @@ fn switches_the_active_profile() {
 
 mod restore {
     use super::*;
-    use strikelabs_hidpp::backup::{read_all_sectors, restore, write_to_dir};
+    use skysworthlabs_hidpp::backup::{read_all_sectors, restore, write_to_dir};
 
     fn backup_of(device: &mut Device<FakeDevice>, name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("strikelabs-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("skysworthlabs-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let d = onboard::description(device).unwrap();
         let sectors = read_all_sectors(device, &d).unwrap();

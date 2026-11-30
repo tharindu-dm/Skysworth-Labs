@@ -33,9 +33,21 @@ export const SECTIONS: Section[] = [
   { id: "keyboard", label: "Keyboard", tabs: [] },
   { id: "headset", label: "Headset", tabs: [] },
   { id: "storage", label: "Storage", tabs: [] },
-  { id: "gear", label: "My Gear", tabs: [] },
+  {
+    id: "gear",
+    label: "My Gear",
+    tabs: [
+      { id: "devices", label: "Peripherals" },
+      { id: "inventory", label: "Hardware Tree" },
+    ],
+  },
   { id: "settings", label: "Settings", tabs: [] },
 ];
+
+export function sectionLabel(section: Section, chassis?: "laptop" | "desktop" | "unknown"): string {
+  if (section.id === "laptop" && chassis === "desktop") return "Desktop";
+  return section.label;
+}
 
 export interface Route {
   section: SectionId;

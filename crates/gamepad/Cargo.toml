@@ -1,0 +1,10 @@
+[package]
+name = "skysworthlabs-gamepad"
+description = "Non-invasive DualSense and evdev gamepad telemetry & LED/trigger control without Steam Input conflict"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }

@@ -3350,6 +3350,43 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "33f4fe9184a62d842c9ef383018f3306d8ba224fd9d836f56d7288308847c256"
 
 [[package]]
+name = "skysworthlabs-app"
+version = "0.1.0"
+dependencies = [
+ "gtk",
+ "ksni",
+ "skysworthlabs-common",
+ "tauri",
+ "tauri-build",
+]
+
+[[package]]
+name = "skysworthlabs-common"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "skysworthlabs-hidpp",
+ "skysworthlabs-soundcore",
+]
+
+[[package]]
+name = "skysworthlabs-hidpp"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "serde",
+]
+
+[[package]]
+name = "skysworthlabs-soundcore"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "serde",
+]
+
+[[package]]
 name = "slab"
 version = "0.4.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3430,43 +3467,6 @@ name = "static_vcruntime"
 version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ff7589a1859b09232522bb9edf076ca7fcf14ded96685d3fa629db73023ffbb7"
-
-[[package]]
-name = "strikelabs-app"
-version = "0.1.0"
-dependencies = [
- "gtk",
- "ksni",
- "strikelabs-common",
- "tauri",
- "tauri-build",
-]
-
-[[package]]
-name = "strikelabs-common"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "strikelabs-hidpp",
- "strikelabs-soundcore",
-]
-
-[[package]]
-name = "strikelabs-hidpp"
-version = "0.1.0"
-dependencies = [
- "libc",
- "serde",
-]
-
-[[package]]
-name = "strikelabs-soundcore"
-version = "0.1.0"
-dependencies = [
- "libc",
- "serde",
-]
 
 [[package]]
 name = "string_cache"

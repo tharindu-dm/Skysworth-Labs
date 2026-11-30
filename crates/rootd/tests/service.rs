@@ -1,23 +1,23 @@
+use skysworthlabs_common::root::RootResponse;
+use skysworthlabs_common::MAX_MESSAGE;
+use skysworthlabs_rootd::power::Power;
+use skysworthlabs_rootd::{authorize, peer_uid, restore_fans, restore_fans_with, Controls};
 use std::fs;
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
-use strikelabs_common::root::RootResponse;
-use strikelabs_common::MAX_MESSAGE;
-use strikelabs_rootd::power::Power;
-use strikelabs_rootd::{authorize, peer_uid, restore_fans, restore_fans_with, Controls};
 
 /// Controls that point nowhere: these tests never change anything.
 fn controls() -> Controls {
     Controls::new(Power::new("/nonexistent".into(), "/nonexistent".into()))
 }
 fn handle_line(line: &str) -> RootResponse {
-    strikelabs_rootd::handle_line(line, &controls())
+    skysworthlabs_rootd::handle_line(line, &controls())
 }
 fn serve_client(stream: &UnixStream, peer: u32, allowed: u32) -> std::io::Result<()> {
-    strikelabs_rootd::serve_client(stream, peer, allowed, &controls())
+    skysworthlabs_rootd::serve_client(stream, peer, allowed, &controls())
 }
 
 #[test]
@@ -96,7 +96,7 @@ fn peer_uid_is_the_caller() {
 fn fake_sys(patched: bool) -> PathBuf {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
-    let sys = std::env::temp_dir().join(format!("strikelabs-sys-{}-{n}", std::process::id()));
+    let sys = std::env::temp_dir().join(format!("skysworthlabs-sys-{}-{n}", std::process::id()));
     let _ = fs::remove_dir_all(&sys);
     for (dir, name) in [("hwmon0", "coretemp"), ("hwmon3", "hp")] {
         let dir = sys.join("class/hwmon").join(dir);
@@ -159,7 +159,7 @@ fn dry_run_writes_nothing() {
 
 #[test]
 fn restore_without_hp_driver_is_ok() {
-    let sys = std::env::temp_dir().join(format!("strikelabs-nosys-{}", std::process::id()));
+    let sys = std::env::temp_dir().join(format!("skysworthlabs-nosys-{}", std::process::id()));
     assert!(restore_fans(&sys, false).unwrap().is_empty());
 }
 

@@ -8,8 +8,8 @@ use std::path::Path;
 use std::time::Duration;
 
 pub const ROOT_PROTOCOL_VERSION: u32 = 1;
-/// Created by systemd; see `packaging/strikelabs-rootd.socket`.
-pub const ROOT_SOCKET: &str = "/run/strikelabs/rootd.sock";
+/// Created by systemd; see `packaging/skysworthlabs-rootd.socket`.
+pub const ROOT_SOCKET: &str = "/run/skysworthlabs/rootd.sock";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RootRequest {
@@ -30,9 +30,9 @@ pub enum RootCommand {
     SetCool {
         on: bool,
     },
-    /// The network booster's state and the apps it can see.
+    /// Network Center's state and the apps it can see.
     Network,
-    /// Turn the booster on or off and say how each app should connect.
+    /// Turn Network Center on or off and say how each app should connect.
     SetNetwork {
         config: NetConfig,
     },
@@ -97,7 +97,7 @@ pub struct NetState {
     pub apps: Vec<AppUsage>,
 }
 
-/// Bytes since the booster was turned on.
+/// Bytes since Network Center was turned on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppUsage {
     pub id: String,

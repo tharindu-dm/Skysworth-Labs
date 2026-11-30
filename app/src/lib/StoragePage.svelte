@@ -2,11 +2,15 @@
   import { onMount } from "svelte";
   import Card from "../ui/Card.svelte";
   import { storage as ask } from "./daemon";
+  import { formatTemp } from "./temp";
+  import { getTempUnit } from "./temp.svelte";
   import type { BackupSchedule, StorageCommand, StorageView } from "./types";
+  import Untested from "../ui/Untested.svelte";
 
   let now = $state<StorageView | null>(null);
   let error = $state<string | null>(null);
   let busy = $state(false);
+  const unit = $derived(getTempUnit());
 
   // Mirror form
   let mirrorName = $state("");
@@ -49,7 +53,7 @@
 
   function useMount(mountPoint: string) {
     const clean = mountPoint.replace(/\/+$/, "");
-    mirrorTarget = `${clean}/StrikeLabs-Mirror`;
+    mirrorTarget = `${clean}/SkysworthLabs-Mirror`;
     backupTarget = clean;
   }
 
@@ -84,6 +88,7 @@
   });
 </script>
 
+<Untested>Mirroring, backups, restore and eject have not been tested on real drives. Keep another copy of anything you care about.</Untested>
 {#if error}<p class="banner" role="alert">{error}</p>{/if}
 {#if !now}
   {#if !error}<p class="empty">Scanning drives and backup jobs…</p>{/if}
@@ -110,7 +115,7 @@
                     </span>
                   </div>
                   <div class="drive-meta">
-                    {#if drive.temp_c !== null}<span>{drive.temp_c} °C</span>{/if}
+                    {#if drive.temp_c !== null}<span>{formatTemp(drive.temp_c, unit)}</span>{/if}
                     {#if drive.health}
                       <span class:warn={drive.health !== "Healthy"}>{drive.health}</span>
                     {/if}
@@ -255,31 +260,31 @@
 {/if}
 
 <style>
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 14px; padding: 0 24px 24px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 14px; padding: 0 24px 24px; }
   .wide { grid-column: 1 / -1; }
-  .row-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+  .row-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 12px; }
   h2 { margin: 0 0 8px; font-size: 15px; }
   .row-head h2 { margin: 0; }
   .drive-list, .part-list, .jobs, .snaps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
   .drive-card { border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; display: flex; flex-direction: column; gap: 10px; background: var(--panel); }
   .drive-top { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
-  .drive-top > div:first-child { display: flex; flex-direction: column; }
-  .drive-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; font-size: 12px; color: var(--dim); }
-  .part-list li { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding-top: 8px; border-top: 1px solid rgba(255, 255, 255, 0.05); }
-  .part-info { display: flex; flex-direction: column; font-size: 13px; }
+  .drive-top > div:first-child { display: flex; flex-direction: column; min-width: 0; }
+  .drive-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; font-size: 12px; color: var(--dim); }
+  .part-list li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 10px; padding-top: 8px; border-top: 1px solid rgba(255, 255, 255, 0.05); }
+  .part-info { display: flex; flex-direction: column; font-size: 13px; min-width: 0; overflow-wrap: anywhere; }
   .form { display: flex; flex-direction: column; gap: 10px; margin: 12px 0; }
   .form label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--dim); }
-  .form input[type="text"], .form select { background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); padding: 7px 10px; color: var(--text); }
+  .form input[type="text"], .form select { width: 100%; min-width: 0; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); padding: 7px 10px; color: var(--text); }
   .checks { display: flex; flex-direction: column; gap: 6px; }
-  .form label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--text); }
+  .form label.check { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--text); }
   .mins { width: 64px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); padding: 3px 6px; color: var(--text); }
   .jobs { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 12px; }
   .jobs > li { display: flex; flex-direction: column; gap: 4px; padding-bottom: 10px; border-bottom: 1px solid rgba(255, 255, 255, 0.05); }
-  .job-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-  .job-actions { display: flex; gap: 6px; }
+  .job-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+  .job-actions { display: flex; flex-wrap: wrap; gap: 6px; }
   .snaps { margin-top: 6px; padding-left: 10px; border-left: 2px solid var(--line); }
-  .snaps li { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-  .sub, .dim { font-size: 12px; color: var(--dim); }
+  .snaps li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+  .sub, .dim { font-size: 12px; color: var(--dim); overflow-wrap: anywhere; }
   .warn { color: var(--warn); }
   .banner { margin: 0 24px 12px; padding: 10px 14px; border: 1px solid var(--warn); border-radius: var(--radius); color: var(--warn); }
   .empty { padding: 32px; text-align: center; color: var(--dim); }
