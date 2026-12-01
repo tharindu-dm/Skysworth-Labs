@@ -10,7 +10,7 @@ BuildRequires:  cargo rust nodejs pnpm pkgconfig(gtk+-3.0) pkgconfig(webkit2gtk-
 
 %description
 Zero-telemetry background daemon, lightweight SNI tray, CLI, and Tauri/Svelte desktop UI for
-Logitech HID++ peripherals, Bluetooth headsets, DDC/CI displays, gamepads, storage, and system tuning.
+Logitech HID++ peripherals, Bluetooth headsets, storage, and system tuning.
 
 %files
 %{_bindir}/skysworthlabsd

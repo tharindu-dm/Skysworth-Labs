@@ -83,6 +83,7 @@ check "there are commands to run" grep -q '^Exec' "$units/skysworthlabs-rootd.se
 check "root only runs the installed binary" refused sh -c "grep '^Exec' '$units/skysworthlabs-rootd.service' | grep -qv '^Exec[A-Za-z]*=/usr/local/lib/skysworthlabs/skysworthlabs-rootd'"
 check "nothing is writable by group or others" [ -z "$(find "$dest" -perm /022 2>/dev/null)" ]
 check "new udev rule installed" cmp "$rules/70-skysworthlabs.rules" "$here/packaging/70-skysworthlabs.rules"
+check "the udev rule grants Logitech devices only" refused sh -c "grep '^ACTION' '$rules/70-skysworthlabs.rules' | grep -qvi '046d'"
 check "reinstall succeeds" run install-root
 check "reinstall has nothing old to report" refused grep -q . "$root/install.log"
 

@@ -10,6 +10,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - `./install` names missing build tools instead of stopping at `cargo: not found`, and finds a rustup `cargo` that is not on `PATH` yet.
 - Corrected the repository address in the clone commands and package metadata.
+- Network Center finds `nft` and `ip` in `/usr/sbin` as well as `/usr/bin`.
+
+### Removed
+
+- The udev rules that gave you access to Sony controllers (`hidraw`) and to graphics-card I2C buses, which nothing in Skysworth Labs used. Run `sudo ./install-root` to update the installed rule; access already given lasts until you reboot. Tools such as `ddcutil` that relied on the I2C rule need their own.
 
 ## [0.1.1] - 2026-12-01
 
@@ -17,7 +22,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - **Logitech HID++ 2.0 (`skysworthlabs-hidpp`):** Device-agnostic `hidraw` discovery, dynamic capability probing (`0x0001`/`0x0005`), DPI and polling rate configuration, onboard profile editing with CRC verification and automatic `original-<unit-id>` backup/restore, wireless receiver index (`1..=6`) & battery (`0x1000`/`0x1004`) support, zone RGB effects (`0x8070`), and per-key RGB lighting (`0x8080`) with event-driven re-application on login, replug, and sleep wake.
 - **Bluetooth Audio & Soundcore (`skysworthlabs-soundcore`):** Universal BlueZ (`zbus`) + PipeWire/PulseAudio headset telemetry and volume/mute controls, plus Soundcore Space Q45 (`A3040`) RFCOMM state and ambient/ANC mode control.
-- **Display & Gamepad Modules (`skysworthlabs-display`, `skysworthlabs-gamepad`):** Direct `/dev/i2c-*` DDC/CI VCP control and eDP backlight discovery, plus non-invasive DualSense/`evdev` gamepad telemetry without Steam Input interference.
+- **Display & Gamepad Modules (`skysworthlabs-display`, `skysworthlabs-gamepad`):** Library code for DDC/CI monitor control and DualSense telemetry. No program uses it yet, so the app has neither feature.
 - **Declarative Device Registry (`skysworthlabs-registry`):** Built-in TOML device descriptors with `$XDG_CONFIG_HOME/skysworthlabs/devices/*.toml` user overrides.
 - **Storage Toolkit (`skysworthlabs-daemon`):** Block device discovery, SMART health via UDisks2 D-Bus (`zbus`), safe mount/eject, `FICLONE` reflink + `copy_file_range` incremental folder mirroring with mount and deletion safety guards, and scheduled snapshot backups with restore (`SkysworthLabs-Backups/` and legacy `StrikeLabs-Backups/`).
 - **System Controls & Root Helper (`skysworthlabs-rootd`):** `SO_PEERCRED`-verified privileged helper for Intel/AMD RAPL power limits (Cool 25 W cap), `power-profiles-daemon` (`Balanced`, `Performance`, `Powersave`), optional multi-vendor fan control, per-app `nftables` cgroup v2 Network Center, persistent NVML + AMD/Intel sysfs GPU telemetry, and tracked NVIDIA GPU tuning (`/run/skysworthlabs/gpu.json`).

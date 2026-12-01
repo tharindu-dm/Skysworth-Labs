@@ -8,4 +8,4 @@ Recommends: power-profiles-daemon, fwupd
 Maintainer: Skysworth Labs Contributors
 Description: Local, zero-telemetry Linux hardware & peripheral orchestration suite
  Background daemon, pure-Rust SNI tray, CLI, and desktop UI for peripherals,
- monitors (DDC/CI), gamepads, external storage, and laptop/GPU tuning.
+ Bluetooth headsets, external storage, and laptop/GPU tuning.
