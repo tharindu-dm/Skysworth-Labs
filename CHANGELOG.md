@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- Release builds strip debug symbols, which makes the binaries about 30% smaller.
+
 ### Fixed
 
 - `./install` names missing build tools instead of stopping at `cargo: not found`, and finds a rustup `cargo` that is not on `PATH` yet.
