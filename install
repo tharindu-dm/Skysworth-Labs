@@ -3,6 +3,19 @@
 # Run again after changing the code. Undo with ./uninstall.
 set -e
 cd "$(dirname "$0")"
+# rustup installs here, and a terminal opened before it did may not look there.
+command -v cargo >/dev/null || PATH="$PATH:${CARGO_HOME:-$HOME/.cargo}/bin"
+missing=
+for tool in cargo node pnpm cc pkg-config; do
+	command -v "$tool" >/dev/null || missing="$missing $tool"
+done
+if [ -n "$missing" ]; then
+	echo "install: missing:$missing" >&2
+	echo "Install the prerequisites, then run ./install again. See docs/installation.md:" >&2
+	echo "https://github.com/tharindu-dm/Skysworth-Labs/blob/main/docs/installation.md" >&2
+	echo "cargo comes with Rust, from https://rustup.rs" >&2
+	exit 1
+fi
 cargo build --release -q -p skysworthlabs-daemon -p skysworthlabs-cli -p skysworthlabs-rootd
 (cd app && pnpm install --frozen-lockfile && pnpm run tauri build --no-bundle)
 cargo build --release -q --manifest-path app/src-tauri/Cargo.toml --bin skysworthlabs-tray

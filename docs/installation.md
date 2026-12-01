@@ -32,6 +32,8 @@ sudo apt-get install -y build-essential pkg-config git libwebkit2gtk-4.1-dev lib
 
 Install Rust, Node.js and pnpm from their own sites on Debian and Ubuntu. The Node.js package in Ubuntu 24.04 is too old.
 
+`./install` does not install these for you. It stops and names any of `cargo`, `node`, `pnpm`, `cc` or `pkg-config` it cannot find. After installing Rust through rustup, open a new terminal so the new commands are found.
+
 ### Optional runtime tools
 
 Each one enables a feature. Without it, that feature is unavailable.
@@ -51,11 +53,13 @@ Quit Solaar, Piper and OpenRGB before using Skysworth Labs, so two tools do not 
 ## 2. Get the source
 
 ```sh
-git clone https://github.com/tharindu-dm/SkysworthLabs.git
-cd SkysworthLabs
+git clone https://github.com/tharindu-dm/Skysworth-Labs.git
+cd Skysworth-Labs
 ```
 
 To build a particular release, list the tags with `git tag` and check one out, for example `git checkout v0.1.0`.
+
+If you downloaded a release's source archive (zip or tar.gz) instead, extract it, open a terminal in the extracted folder and continue below.
 
 Keep this folder. You need it to update and to uninstall.
 
@@ -131,6 +135,7 @@ Backups in `~/.local/share/skysworthlabs/` are kept.
 
 | Problem | What to try |
 |---|---|
+| `cargo: not found`, or `./install` lists missing tools | Install the [prerequisites](#1-install-the-prerequisites), open a new terminal and run `./install` again. |
 | A mouse or keyboard is not listed | Run `sudo ./install-root` for the udev rule, replug the device, and quit other tools that control it. |
 | Laptop controls are unavailable | Run `skysworthlabs root-status`. Only the account that ran `sudo ./install-root` may use the helper. |
 | Fan or network settings stay changed after uninstalling | Reboot. |

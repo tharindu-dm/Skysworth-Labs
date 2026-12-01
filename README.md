@@ -66,8 +66,8 @@ Upgrading from Strike Labs (the earlier name): run both install scripts below. T
 Install the build dependencies above, then:
 
 ```sh
-git clone https://github.com/tharindu-dm/SkysworthLabs.git
-cd SkysworthLabs
+git clone https://github.com/tharindu-dm/Skysworth-Labs.git
+cd Skysworth-Labs
 ./install            # release build into ~/.local, enables user service at login
 sudo ./install-root  # installs the allowlisted root helper, systemd socket, and udev rules
 ```
