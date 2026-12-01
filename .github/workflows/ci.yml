@@ -79,6 +79,7 @@ jobs:
 
       - name: Run packaging and driver tests
         run: |
+          sh packaging/test-install.sh
           sh packaging/test-migrate.sh
           sh packaging/test-install-root.sh
           sh packaging/test-icons.sh

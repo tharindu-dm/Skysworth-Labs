@@ -3,7 +3,7 @@ Version:        0.1.1
 Release:        1%{?dist}
 Summary:        Local, zero-telemetry Linux hardware & peripheral orchestration suite
 License:        MIT
-URL:            https://github.com/tharindu-dm/SkysworthLabs
+URL:            https://github.com/tharindu-dm/Skysworth-Labs
 
 Requires:       gtk3 webkit2gtk4.1 nftables udisks2 bluez
 BuildRequires:  cargo rust nodejs pnpm pkgconfig(gtk+-3.0) pkgconfig(webkit2gtk-4.1) pkgconfig(libudev) pkgconfig(dbus-1)

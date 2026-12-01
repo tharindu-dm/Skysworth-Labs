@@ -5,6 +5,7 @@ cd "$(dirname "$0")"
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -q -- -D warnings
 cargo test --workspace -q
+sh packaging/test-install.sh
 sh packaging/test-migrate.sh
 sh packaging/test-install-root.sh
 sh crates/rootd/tests/netns.sh

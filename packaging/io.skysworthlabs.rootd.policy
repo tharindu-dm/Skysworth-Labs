@@ -4,7 +4,7 @@
  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
 <policyconfig>
   <vendor>Skysworth Labs</vendor>
-  <vendor_url>https://github.com/tharindu-dm/SkysworthLabs</vendor_url>
+  <vendor_url>https://github.com/tharindu-dm/Skysworth-Labs</vendor_url>
 
   <action id="io.skysworthlabs.rootd.control">
     <description>Manage hardware power, fan, GPU, and per-app network routing</description>

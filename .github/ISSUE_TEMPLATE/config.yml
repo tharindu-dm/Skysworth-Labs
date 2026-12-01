@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
   - name: Documentation
-    url: https://github.com/tharindu-dm/SkysworthLabs/blob/main/docs/README.md
+    url: https://github.com/tharindu-dm/Skysworth-Labs/blob/main/docs/README.md
     about: Architecture, protocol notes, and subsystem guides
   - name: Security Vulnerability Reporting
-    url: https://github.com/tharindu-dm/SkysworthLabs/security/advisories/new
+    url: https://github.com/tharindu-dm/Skysworth-Labs/security/advisories/new
     about: Report security issues privately instead of opening a public issue

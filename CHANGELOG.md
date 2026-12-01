@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- `./install` names missing build tools instead of stopping at `cargo: not found`, and finds a rustup `cargo` that is not on `PATH` yet.
+- Corrected the repository address in the clone commands and package metadata.
+
 ## [0.1.1] - 2026-12-01
 
 ### Added
