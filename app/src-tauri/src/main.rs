@@ -45,7 +45,7 @@ fn hub(command: Command) -> Result<Response, String> {
 
 fn unreachable_service(e: &std::io::Error) -> String {
     if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) {
-        "The Skysworth Labs service is not running.".into()
+        "The Skysworth Labs service is not running. Start it with: systemctl --user enable --now skysworthlabsd.service".into()
     } else {
         format!("Could not talk to the Skysworth Labs service: {e}")
     }
@@ -149,4 +149,23 @@ fn main() {
         })
         .run(tauri::generate_context!())
         .expect("failed to start Skysworth Labs");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_service_says_how_to_start_it() {
+        for kind in [ErrorKind::NotFound, ErrorKind::ConnectionRefused] {
+            let text = unreachable_service(&std::io::Error::from(kind));
+            assert!(text.contains("systemctl --user enable --now skysworthlabsd.service"), "{text}");
+        }
+    }
+
+    #[test]
+    fn other_failures_keep_their_cause() {
+        let text = unreachable_service(&std::io::Error::new(ErrorKind::PermissionDenied, "denied"));
+        assert!(text.contains("denied"), "{text}");
+    }
 }

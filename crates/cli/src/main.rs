@@ -87,7 +87,8 @@ fn ask(command: Command) -> Result<Response> {
     use std::io::ErrorKind;
     Ok(call(command).map_err(|e| match e.kind() {
         ErrorKind::NotFound | ErrorKind::ConnectionRefused => {
-            "The Skysworth Labs service is not running. Run ./install.".to_string()
+            "The Skysworth Labs service is not running. Start it with: systemctl --user enable --now skysworthlabsd.service (from a source checkout, run ./install)."
+                .to_string()
         }
         _ => format!("Could not talk to the Skysworth Labs service: {e}"),
     })?)

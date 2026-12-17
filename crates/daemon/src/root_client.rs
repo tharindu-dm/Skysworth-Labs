@@ -3,9 +3,9 @@ use skysworthlabs_common::root::{call_root, RootCommand, RootResponse, RootStatu
 use std::io::ErrorKind;
 use std::path::Path;
 
-pub const NOT_INSTALLED: &str = "Root service not installed. Run sudo ./install-root.";
-pub const OUTDATED: &str = "Root service is outdated. Run sudo ./install-root.";
-pub const NO_ACCESS: &str = "No access to the root service. Run sudo ./install-root.";
+pub const NOT_INSTALLED: &str = "Root service not installed. Run sudo skysworthlabs-root-setup (package install) or sudo ./install-root (source checkout).";
+pub const OUTDATED: &str = "Root service is outdated. Run sudo skysworthlabs-root-setup (package install) or sudo ./install-root (source checkout).";
+pub const NO_ACCESS: &str = "No access to the root service. Run sudo skysworthlabs-root-setup (package install) or sudo ./install-root (source checkout).";
 pub const NO_ANSWER: &str = "The root service did not answer. Check: systemctl status skysworthlabs-rootd";
 
 /// The running root service's version, or why it cannot be used.
