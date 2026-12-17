@@ -82,6 +82,7 @@ jobs:
           sh packaging/test-install.sh
           sh packaging/test-migrate.sh
           sh packaging/test-install-root.sh
+          sh packaging/test-package-layout.sh
           sh packaging/test-icons.sh
           sh packaging/test-shortcut.sh
           sh driver/test-dkms.sh

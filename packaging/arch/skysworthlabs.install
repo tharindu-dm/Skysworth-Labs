@@ -1,0 +1,17 @@
+post_install() {
+  echo "Start the device service and tray for your user:"
+  echo "  systemctl --user enable --now skysworthlabsd.service skysworthlabs-tray.service"
+  echo "Optional laptop controls (power, fans, GPU, network routing):"
+  echo "  sudo skysworthlabs-root-setup"
+}
+
+post_upgrade() {
+  systemctl daemon-reload 2>/dev/null || true
+}
+
+# Hands the laptop back while the programs that do it are still installed.
+pre_remove() {
+  [ -f /etc/skysworthlabs/rootd.json ] || return 0
+  /usr/bin/skysworthlabs-root-setup --remove ||
+    echo "skysworthlabs: could not turn the root service off; reboot if the fans or network stay changed" >&2
+}

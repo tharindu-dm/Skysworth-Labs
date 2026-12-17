@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Skysworth Labs
+Comment=Laptop, peripheral, headset and storage controls
+Exec=/usr/bin/skysworthlabs-app
+Icon=skysworthlabs
+StartupWMClass=skysworthlabs-app
+Categories=Settings;HardwareSettings;
