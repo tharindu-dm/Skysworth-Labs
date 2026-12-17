@@ -89,10 +89,13 @@ pub fn clamp_tuning(
     let (c_min, c_max) = nvml_core_bounds
         .map(|(lo, hi)| (lo.max(CORE_OFFSET_MIN), hi.min(CORE_OFFSET_MAX)))
         .unwrap_or((CORE_OFFSET_MIN, CORE_OFFSET_MAX));
+    // Driver bounds wholly outside the safety cap leave nothing to choose from: no offset.
+    let (c_min, c_max) = if c_min > c_max { (0, 0) } else { (c_min, c_max) };
     let (p_min, p_max) = power_bounds_w
         .map(|(lo, hi)| (lo.max(MIN_POWER_W), hi.max(MIN_POWER_W)))
         .unwrap_or((MIN_POWER_W, 350));
-    let clk_hi = max_clock_mhz.unwrap_or(2500);
+    let p_max = p_max.max(p_min);
+    let clk_hi = max_clock_mhz.unwrap_or(2500).max(210);
 
     let (locked_core_min_mhz, locked_core_max_mhz) =
         match (tuning.locked_core_min_mhz, tuning.locked_core_max_mhz) {
@@ -434,5 +437,27 @@ mod tests {
         ));
         assert_eq!(decide_power_limit(35, 35, Some((25, 75)), Some(60), Some(60)), PowerLimitPlan::Apply(35));
         assert_eq!(decide_power_limit(50, 50, None, None, None), PowerLimitPlan::Apply(50));
+    }
+
+    #[test]
+    fn odd_driver_bounds_never_panic() {
+        let raw = GpuTuning {
+            core_offset_mhz: 0,
+            mem_offset_mhz: 0,
+            power_w: 100,
+            locked_core_min_mhz: Some(300),
+            locked_core_max_mhz: Some(400),
+            locked_mem_min_mhz: None,
+            locked_mem_max_mhz: None,
+            persistence: false,
+        };
+        // Offset range outside the safety cap, inverted power range, clock ceiling under the floor.
+        let clamped = clamp_tuning(&raw, Some((300, 400)), Some((300, 100)), Some(100));
+        assert!((CORE_OFFSET_MIN..=CORE_OFFSET_MAX).contains(&clamped.core_offset_mhz));
+        assert!(clamped.power_w >= MIN_POWER_W);
+        assert_eq!(
+            clamped.locked_core_min_mhz.zip(clamped.locked_core_max_mhz).map(|(lo, hi)| lo <= hi),
+            Some(true)
+        );
     }
 }
