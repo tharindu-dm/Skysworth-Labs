@@ -142,7 +142,7 @@ impl GearReader {
 }
 
 fn known_page(vid: &str, pid: &str, name: &str) -> Option<String> {
-    let reg = skysworthlabs_registry::Registry::load(None);
+    let reg = skysworthlabs_registry::Registry::shared();
     if let Some(desc) = reg.lookup_usb(vid, pid) {
         if let Some(route) = &desc.device.route {
             return Some(route.clone());
