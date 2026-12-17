@@ -65,6 +65,18 @@ ARGS=
 check "setup before the package is removed" setup
 check "removing the arch package succeeds" removal -c ". '$root/arch.install'; pre_remove"
 check "removing the arch package turns the root service off" [ ! -e "$etc/rootd.json" ]
+in_dest "$here/deb/prerm" >"$root/prerm"
+sed -n '/^%preun$/,/^%postun$/{/^%/!p;}' "$here/rpm/skysworthlabs.spec" >"$root/preun.spec"
+in_dest "$root/preun.spec" >"$root/preun"
+check "setup before the upgrade" setup
+check "a deb upgrade succeeds" removal "$root/prerm" upgrade
+check "an rpm upgrade succeeds" removal "$root/preun" 1
+check "upgrades keep the root service on" [ -f "$etc/rootd.json" ]
+check "removing the deb succeeds" removal "$root/prerm" remove
+check "removing the deb turns the root service off" [ ! -e "$etc/rootd.json" ]
+check "setup before the rpm is removed" setup
+check "removing the rpm succeeds" removal "$root/preun" 0
+check "removing the rpm turns the root service off" [ ! -e "$etc/rootd.json" ]
 # A source install is neither taken over nor turned off.
 ARGS=
 check "setup before a source install appears" setup
@@ -80,6 +92,49 @@ check "an unknown option is refused" refused setup
 if [ "$(id -u)" != 0 ]; then
 	check "setup needs root outside a test folder" refused env -u DESTDIR SUDO_UID=1234 SUDO_GID=1235 sh "$here/skysworthlabs-root-setup"
 fi
+
+# The package definitions must agree with the staged files and with each other.
+spec="$here/rpm/skysworthlabs.spec"
+files=$(sed -n '/^%files/,$p' "$spec" | sed '1d; s/^%license //' | grep '^/')
+for path in $(cat "$here/manifest.txt"); do
+	listed=
+	for pattern in $files; do
+		# shellcheck disable=SC2254
+		case $path in $pattern) listed=1 ;; esac
+	done
+	check "the rpm lists $path" [ -n "$listed" ]
+done
+for pattern in $files; do
+	found=
+	for path in $(cat "$here/manifest.txt"); do
+		# shellcheck disable=SC2254
+		case $path in $pattern) found=1 ;; esac
+	done
+	check "the rpm entry $pattern is shipped" [ -n "$found" ]
+done
+cargo_version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$here/../Cargo.toml" | head -1)
+check "PKGBUILD version" grep -qx "pkgver=$cargo_version" "$here/arch/PKGBUILD"
+check "deb version" grep -qx "Version: $cargo_version" "$here/deb/control"
+check "rpm version" grep -qx "Version:        $cargo_version" "$spec"
+check "rpm source name" grep -q "git archive --prefix=skysworthlabs-$cargo_version/" "$spec"
+
+# The deb builder, with a stand-in for dpkg-deb that looks at what it is given.
+mkdir -p "$root/bin" "$root/debout"
+cat >"$root/bin/dpkg-deb" <<STUB
+#!/bin/sh
+tree=\$3
+[ -f "\$tree/DEBIAN/control" ] && [ -x "\$tree/DEBIAN/postinst" ] && [ -x "\$tree/DEBIAN/prerm" ] && [ -x "\$tree/usr/bin/skysworthlabsd" ] || exit 1
+grep -q '^Installed-Size: ' "\$tree/DEBIAN/control" || exit 1
+echo "\$*" >"$root/dpkg.log"
+STUB
+chmod +x "$root/bin/dpkg-deb"
+check "the deb builder runs" env PATH="$root/bin:$PATH" RELEASE_DIR="$rel" APP_RELEASE_DIR="$app" sh "$here/deb/build.sh" "$root/debout"
+check "the deb is named from the control file" grep -q "skysworthlabs_${cargo_version}_amd64.deb" "$root/dpkg.log"
+# A PATH with only what the builder uses before it looks for dpkg-deb, wherever the real one lives.
+mkdir -p "$root/nodpkg"
+ln -s "$(command -v dirname)" "$root/nodpkg/dirname"
+check "the deb builder refuses without dpkg-deb" refused env PATH="$root/nodpkg" "$(command -v sh)" "$here/deb/build.sh" "$root/debout"
+check "the deb builder says that dpkg-deb is missing" sh -c "env PATH='$root/nodpkg' '$(command -v sh)' '$here/deb/build.sh' '$root/debout' 2>&1 | grep -q 'dpkg-deb is missing'"
 
 [ "$failed" = 0 ] && echo "package layout tests passed"
 exit "$failed"

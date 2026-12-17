@@ -104,7 +104,7 @@ It installs:
 | Service and socket | `/etc/systemd/system/` |
 | udev rule for Logitech `hidraw` devices | `/etc/udev/rules.d/70-skysworthlabs.rules` |
 
-## Installing from a package (Arch)
+## Installing from a package
 
 `packaging/arch/PKGBUILD` builds the project from this checkout and installs it under `/usr`:
 
@@ -115,7 +115,9 @@ systemctl --user enable --now skysworthlabsd.service skysworthlabs-tray.service
 
 If you installed from source before, remove that copy first with `./uninstall` and `sudo ./uninstall-root`, because its unit files take priority over the package's.
 
-The root service (power, fans, GPU, network routing) is off after install, because a package can't know which user to serve. Turn it on from your own account with `sudo skysworthlabs-root-setup`, and off again with `sudo skysworthlabs-root-setup --remove`. Removing the package turns it off for you. The Arch package's files come from `packaging/stage.sh` and are listed in `packaging/manifest.txt`.
+The root service (power, fans, GPU, network routing) is off after install, because a package can't know which user to serve. Turn it on from your own account with `sudo skysworthlabs-root-setup`, and off again with `sudo skysworthlabs-root-setup --remove`. Removing the package turns it off for you. `packaging/deb/build.sh` builds a `.deb` and `packaging/rpm/skysworthlabs.spec` an `.rpm` the same way (build steps are in the files). They are untested on real Debian and Fedora systems so far. Package files come from `packaging/stage.sh`, so every package format ships the same list (`packaging/manifest.txt`).
+
+Flatpak and AppImage are not offered. The root service needs `nftables`, hardware files and a system socket, which a sandbox blocks, and an AppImage cannot install a system service. The tag-triggered `Release build` workflow keeps the `.deb`, `.rpm`, a tarball and checksums as workflow artifacts without publishing them.
 
 ## 5. Check that it works
 

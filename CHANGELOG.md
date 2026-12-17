@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - The Arch package now installs the user and root service units, a menu entry and all icon sizes, and ships `skysworthlabs-root-setup` to turn the root service on for your user.
+- A `.deb` builder (`packaging/deb/build.sh`), a complete rpm spec and a tag-triggered workflow that builds the packages and a tarball with checksums. The deb and rpm have not yet been built on Debian or Fedora.
 
 ### Fixed
 

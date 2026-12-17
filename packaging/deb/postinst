@@ -1,0 +1,8 @@
+#!/bin/sh
+set -e
+udevadm control --reload 2>/dev/null || true
+gtk-update-icon-cache -qtf /usr/share/icons/hicolor 2>/dev/null || true
+echo "Start the device service and tray for your user:"
+echo "  systemctl --user enable --now skysworthlabsd.service skysworthlabs-tray.service"
+echo "Optional laptop controls: sudo skysworthlabs-root-setup"
+exit 0
