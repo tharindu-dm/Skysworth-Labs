@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- The root service no longer panics on a GPU whose reported tuning limits are inverted or outside the safety range.
+
 ## [0.1.2] - 2026-12-04
 
 ### Changed
