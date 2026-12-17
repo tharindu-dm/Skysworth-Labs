@@ -11,7 +11,7 @@ use std::fs;
 use std::io::Write;
 use std::net::IpAddr;
 use std::os::unix::fs::MetadataExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 /// Exists while anything may have been changed; holds the settings to put back.
@@ -34,15 +34,32 @@ pub trait Runner: Send {
     fn run(&mut self, program: &str, args: &[&str], input: Option<&str>) -> Result<String, String>;
 }
 
+/// Trusted system directories searched when resolving helper binaries.
+const TRUSTED_DIRS: &[&str] = &["/usr/sbin", "/usr/bin", "/sbin", "/bin"];
+
+/// Finds a bare program name in `dirs` in order, without consulting `PATH`.
+pub fn find_program(name: &str, dirs: &[&Path]) -> Result<PathBuf, String> {
+    if name.is_empty() || name.contains('/') {
+        return Err(format!("invalid program name: {name}"));
+    }
+    dirs.iter()
+        .map(|dir| dir.join(name))
+        .find(|path| path.is_file())
+        .ok_or_else(|| format!("could not find {name} in system paths"))
+}
+
 /// The installed programs, by full path and with a time limit.
 pub struct Programs;
 
 impl Runner for Programs {
     fn run(&mut self, program: &str, args: &[&str], input: Option<&str>) -> Result<String, String> {
+        let dirs: Vec<&Path> = TRUSTED_DIRS.iter().map(Path::new).collect();
+        let timeout_bin = find_program("timeout", &dirs)?;
+        let target_bin = find_program(program, &dirs)?;
         let failed = |e: std::io::Error| format!("could not run {program}: {e}");
-        let mut child = Command::new("/usr/bin/timeout")
+        let mut child = Command::new(timeout_bin)
             .arg("5")
-            .arg(format!("/usr/bin/{program}"))
+            .arg(target_bin)
             .args(args)
             .env_clear()
             .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
@@ -531,5 +548,36 @@ impl Network {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::find_program;
+    use std::fs;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    #[test]
+    fn finds_program_in_directory_order_and_rejects_invalid_or_missing() {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!("sl-find-prog-{}-{n}", std::process::id()));
+        let first = root.join("first");
+        let second = root.join("second");
+        fs::create_dir_all(&first).unwrap();
+        fs::create_dir_all(&second).unwrap();
+
+        fs::write(second.join("nft"), b"").unwrap();
+        assert_eq!(find_program("nft", &[&first, &second]).unwrap(), second.join("nft"));
+
+        fs::write(first.join("nft"), b"").unwrap();
+        assert_eq!(find_program("nft", &[&first, &second]).unwrap(), first.join("nft"));
+
+        let err = find_program("missing-tool", &[&first, &second]).unwrap_err();
+        assert!(err.contains("system paths"), "{err}");
+        assert!(find_program("", &[&first, &second]).is_err());
+        assert!(find_program("/usr/bin/nft", &[&first, &second]).is_err());
+
+        let _ = fs::remove_dir_all(&root);
     }
 }
