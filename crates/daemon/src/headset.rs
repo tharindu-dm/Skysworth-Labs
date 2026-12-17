@@ -87,6 +87,7 @@ pub fn set_volume(pct: u8) -> Result<HeadsetView, String> {
     }
     let sink = read_pactl_sink(&dev.mac).ok_or("No active audio sink found for this headset.")?;
     let out = Command::new("timeout")
+        .env("LC_ALL", "C")
         .args(["3", "pactl", "set-sink-volume", &sink.name, &format!("{pct}%")])
         .output()
         .map_err(|e| format!("could not run pactl: {e}"))?;
@@ -106,6 +107,7 @@ pub fn set_mute(muted: bool) -> Result<HeadsetView, String> {
     let sink = read_pactl_sink(&dev.mac).ok_or("No active audio sink found for this headset.")?;
     let flag = if muted { "1" } else { "0" };
     let out = Command::new("timeout")
+        .env("LC_ALL", "C")
         .args(["3", "pactl", "set-sink-mute", &sink.name, flag])
         .output()
         .map_err(|e| format!("could not run pactl: {e}"))?;
@@ -183,7 +185,8 @@ pub fn is_audio_headset(info: &str, name: &str) -> bool {
 }
 
 fn read_pactl_sink(mac: &str) -> Option<SinkInfo> {
-    let out = Command::new("timeout").args(["3", "pactl", "list", "sinks"]).output().ok()?;
+    let out =
+        Command::new("timeout").env("LC_ALL", "C").args(["3", "pactl", "list", "sinks"]).output().ok()?;
     if !out.status.success() {
         return None;
     }
@@ -191,9 +194,11 @@ fn read_pactl_sink(mac: &str) -> Option<SinkInfo> {
 }
 
 pub fn parse_pactl_sink(output: &str, mac: &str) -> Option<SinkInfo> {
-    let mac_underscores = mac.replace(':', "_");
+    let mac_lower = mac.to_ascii_lowercase();
+    let mac_underscores_lower = mac_lower.replace(':', "_");
     for block in output.split("\nSink #") {
-        let matches_mac = block.contains(&mac_underscores) || block.contains(mac);
+        let block_lower = block.to_ascii_lowercase();
+        let matches_mac = block_lower.contains(&mac_underscores_lower) || block_lower.contains(&mac_lower);
         if !matches_mac {
             continue;
         }
@@ -221,6 +226,10 @@ pub fn parse_pactl_sink(output: &str, mac: &str) -> Option<SinkInfo> {
                 }
             } else if let Some(val) = t.strip_prefix("api.bluez5.profile = ") {
                 info.profile = Some(val.trim_matches('"').to_string());
+            } else if let Some(val) = t.strip_prefix("bluetooth.protocol = ") {
+                if info.profile.is_none() {
+                    info.profile = Some(val.trim_matches('"').to_string());
+                }
             }
         }
         if !info.name.is_empty() {
@@ -254,5 +263,12 @@ mod tests {
         assert_eq!(sink.muted, Some(false));
         assert_eq!(sink.codec.as_deref(), Some("LDAC"));
         assert_eq!(sink.profile.as_deref(), Some("a2dp-sink"));
+
+        let pa = "Sink #2\n\tName: bluez_sink.aa_bb_cc_dd_ee_02.a2dp_sink\n\tMute: yes\n\tVolume: front-left: 32768 /  50% / -18.06 dB\n\tProperties:\n\t\tbluetooth.codec = \"aac\"\n\t\tbluetooth.protocol = \"a2dp_sink\"\n";
+        let pa_sink = parse_pactl_sink(pa, "AA:BB:CC:DD:EE:02").unwrap();
+        assert_eq!(pa_sink.muted, Some(true));
+        assert_eq!(pa_sink.volume_pct, Some(50));
+        assert_eq!(pa_sink.codec.as_deref(), Some("AAC"));
+        assert_eq!(pa_sink.profile.as_deref(), Some("a2dp_sink"));
     }
 }

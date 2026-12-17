@@ -43,7 +43,12 @@ pub struct DeviceNode {
 /// The HID++ interface of every connected Logitech HID++ device.
 pub fn discover() -> io::Result<Vec<DeviceNode>> {
     let mut found = Vec::new();
-    for entry in fs::read_dir("/sys/class/hidraw")? {
+    let entries = match fs::read_dir("/sys/class/hidraw") {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(found),
+        Err(e) => return Err(e),
+    };
+    for entry in entries {
         let entry = entry?;
         let sys = entry.path().join("device");
         // A device unplugged mid-scan is simply skipped.

@@ -71,8 +71,14 @@ pub fn find_battery(sys: &Path) -> Option<BatteryHealth> {
         .flatten()
         .map(|e| e.path())
         .filter(|p| {
-            fs::read_to_string(p.join("type")).is_ok_and(|t| t.trim() == "Battery")
-                && p.join("capacity").exists()
+            let fname = p.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
+            if fname.starts_with("ps-controller-") || fname.starts_with("hid-") || fname.starts_with("hidpp_")
+            {
+                return false;
+            }
+            let is_bat = fs::read_to_string(p.join("type")).is_ok_and(|t| t.trim() == "Battery");
+            let is_device_scope = fs::read_to_string(p.join("scope")).is_ok_and(|s| s.trim() == "Device");
+            is_bat && !is_device_scope && p.join("capacity").exists()
         })
         .collect();
     candidates.sort();
@@ -88,17 +94,31 @@ pub fn read_battery(bat_dir: &Path) -> Option<BatteryHealth> {
     let cycle_count = read_u32(&bat_dir.join("cycle_count"));
     let full_uwh = read_u64(&bat_dir.join("energy_full"));
     let design_uwh = read_u64(&bat_dir.join("energy_full_design"));
+    let charge_full_uah = read_u64(&bat_dir.join("charge_full"));
+    let charge_design_uah = read_u64(&bat_dir.join("charge_full_design"));
+    let voltage_uv =
+        read_u64(&bat_dir.join("voltage_min_design")).or_else(|| read_u64(&bat_dir.join("voltage_now")));
+
     let health_pct = match (full_uwh, design_uwh) {
         (Some(f), Some(d)) if d > 0 => Some((f as f32 / d as f32) * 100.0),
-        _ => None,
+        _ => match (charge_full_uah, charge_design_uah) {
+            (Some(f), Some(d)) if d > 0 => Some((f as f32 / d as f32) * 100.0),
+            _ => None,
+        },
+    };
+    let to_wh = |uwh: Option<u64>, uah: Option<u64>| -> Option<f32> {
+        uwh.map(|v| v as f32 / 1_000_000.0).or_else(|| {
+            let (c, v) = (uah?, voltage_uv?);
+            Some((c as f64 * v as f64 / 1_000_000_000_000.0) as f32)
+        })
     };
     Some(BatteryHealth {
         status,
         capacity_pct,
         cycle_count,
         health_pct,
-        energy_full_wh: full_uwh.map(|v| v as f32 / 1_000_000.0),
-        energy_design_wh: design_uwh.map(|v| v as f32 / 1_000_000.0),
+        energy_full_wh: to_wh(full_uwh, charge_full_uah),
+        energy_design_wh: to_wh(design_uwh, charge_design_uah),
     })
 }
 
@@ -199,5 +219,35 @@ mod tests {
         assert_eq!(list[0].device, "System Firmware");
         assert_eq!(list[0].current_version, "F.20");
         assert_eq!(list[0].latest_version, "F.22");
+    }
+
+    #[test]
+    fn calculates_charge_full_health_and_ignores_peripheral_batteries() {
+        let dir = std::env::temp_dir().join(format!("sl-bat-charge-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let mouse = dir.join("class/power_supply/hidpp_battery_0");
+        fs::create_dir_all(&mouse).unwrap();
+        fs::write(mouse.join("type"), "Battery\n").unwrap();
+        fs::write(mouse.join("scope"), "Device\n").unwrap();
+        fs::write(mouse.join("status"), "Discharging\n").unwrap();
+        fs::write(mouse.join("capacity"), "50\n").unwrap();
+        // Desktop with only a peripheral battery returns None.
+        assert!(find_battery(&dir).is_none());
+
+        let bat1 = dir.join("class/power_supply/BAT1");
+        fs::create_dir_all(&bat1).unwrap();
+        fs::write(bat1.join("type"), "Battery\n").unwrap();
+        fs::write(bat1.join("status"), "Not charging\n").unwrap();
+        fs::write(bat1.join("capacity"), "80\n").unwrap();
+        fs::write(bat1.join("charge_full"), "4200000\n").unwrap();
+        fs::write(bat1.join("charge_full_design"), "4600000\n").unwrap();
+        fs::write(bat1.join("voltage_min_design"), "11400000\n").unwrap();
+
+        let bat = find_battery(&dir).unwrap();
+        assert_eq!(bat.status, "Not charging");
+        assert!((bat.health_pct.unwrap() - 91.304).abs() < 0.1);
+        assert!((bat.energy_full_wh.unwrap() - 47.88).abs() < 0.1);
+        assert!((bat.energy_design_wh.unwrap() - 52.44).abs() < 0.1);
+        let _ = fs::remove_dir_all(&dir);
     }
 }
