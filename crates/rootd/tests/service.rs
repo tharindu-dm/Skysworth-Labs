@@ -86,6 +86,37 @@ fn bad_input_gets_a_reply() {
 }
 
 #[test]
+fn malformed_requests_get_an_error_and_change_nothing() {
+    for request in [
+        &b"not json\n"[..],
+        b"{}\n",
+        b"{\"cmd\":\"status\"}\n",
+        b"{\"v\":\"1\",\"cmd\":\"status\"}\n",
+        b"{\"v\":1,\"cmd\":\"set_fan\",\"mode\":\"turbo\"}\n",
+        b"{\"v\":1,\"cmd\":\"set_cool\",\"on\":\"yes\"}\n",
+    ] {
+        let reply = exchange(request.to_vec(), 1000, 1000);
+        assert!(matches!(reply, RootResponse::Error(_)), "{request:?}: {reply:?}");
+    }
+}
+
+#[test]
+fn a_stranger_is_refused_whatever_they_send() {
+    for request in
+        [&b"garbage\n"[..], b"{\"v\":2,\"cmd\":\"x\"}\n", b"{\"v\":1,\"cmd\":\"set_cool\",\"on\":true}\n"]
+    {
+        let reply = exchange(request.to_vec(), 1001, 1000);
+        assert_eq!(reply, RootResponse::Error("not allowed".into()), "{request:?}");
+    }
+}
+
+#[test]
+fn a_newer_client_is_told_so_over_the_socket() {
+    let reply = exchange(b"{\"v\":99,\"cmd\":\"status\"}\n".to_vec(), 1000, 1000);
+    assert_eq!(reply, RootResponse::Unsupported { protocol: 1 });
+}
+
+#[test]
 fn peer_uid_is_the_caller() {
     let (client, _server) = UnixStream::pair().unwrap();
     // SAFETY: getuid cannot fail and touches no memory.

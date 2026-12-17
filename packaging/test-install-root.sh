@@ -108,5 +108,16 @@ check "fans and network are restored before removal" grep -qx -- '--restore --te
 check "no Skysworth Labs file is left" [ -z "$(find "$dest" -name '*skysworthlabs*' -o -name rootd.json 2>/dev/null)" ]
 check "removal twice is fine" run uninstall-root
 
+# A restore that fails must not leave the files behind, and a missing binary is no obstacle.
+check "install for a failing restore" run install-root
+printf '#!/bin/sh\nexit 1\n' >"$lib/skysworthlabs-rootd"
+check "removal succeeds when the restore fails" run uninstall-root
+check "the failed restore is reported" sh -c "grep -q 'restoring failed' '$root/install.log'"
+check "files are removed anyway" [ -z "$(find "$dest" -name '*skysworthlabs*' -o -name rootd.json 2>/dev/null)" ]
+check "install for a missing binary" run install-root
+rm -f "$lib/skysworthlabs-rootd"
+check "removal succeeds without the binary" run uninstall-root
+check "the units are removed without the binary" absent "$units/skysworthlabs-rootd.service"
+
 [ "$failed" = 0 ] && echo "root install tests passed"
 exit "$failed"
