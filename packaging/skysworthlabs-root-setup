@@ -1,0 +1,68 @@
+#!/bin/sh
+# Turns the root service of an installed package on for the user who ran sudo, or off again.
+# Run: sudo skysworthlabs-root-setup        Undo: sudo skysworthlabs-root-setup --remove
+set -eu
+umask 022
+die() {
+	echo "skysworthlabs-root-setup: $*" >&2
+	exit 1
+}
+number() { case $1 in '' | *[!0-9]*) return 1 ;; esac }
+
+dest=${DESTDIR:-}
+binary=$dest/usr/lib/skysworthlabs/skysworthlabs-rootd
+[ -z "$dest" ] || binary=${ROOTD_BIN:-$binary}
+[ -n "$dest" ] || [ "$(id -u)" = 0 ] || die "run with sudo"
+etc=$dest/etc/skysworthlabs
+dropin=$dest/etc/systemd/system/skysworthlabs-rootd.socket.d
+
+# A source install (install-root) has its own unit in /etc, which overrides the packaged one.
+if [ -e "$dest/etc/systemd/system/skysworthlabs-rootd.service" ]; then
+	case ${1:-} in
+	--remove)
+		echo "A source install owns the root service; left as it is. Remove it with: sudo ./uninstall-root"
+		exit 0
+		;;
+	'') die "a source install owns the root service: run sudo ./uninstall-root from its checkout first" ;;
+	esac
+fi
+
+case ${1:-} in
+--remove)
+	if [ -z "$dest" ]; then
+		systemctl disable -q --now skysworthlabs-rootd.socket 2>/dev/null || true
+		systemctl stop skysworthlabs-rootd.service 2>/dev/null || true
+	fi
+	# Hand the laptop back before the access goes.
+	if [ -x "$binary" ]; then
+		"$binary" --restore --teardown ||
+			echo "skysworthlabs-root-setup: restoring failed; reboot if the fans or network stay changed" >&2
+	fi
+	rm -f "$etc/rootd.json" "$dropin/group.conf"
+	rmdir "$dropin" "$etc" 2>/dev/null || true
+	[ -n "$dest" ] || systemctl daemon-reload
+	echo "Turned the Skysworth Labs root service off."
+	exit 0
+	;;
+'') ;;
+*) die "unknown option $1" ;;
+esac
+
+number "${SUDO_UID:-}" && number "${SUDO_GID:-}" || die "run with sudo from your own account"
+[ "$SUDO_UID" != 0 ] || die "run with sudo from your own account, not as root"
+[ -x "$binary" ] || die "$binary is missing: is the package installed?"
+
+install -d -m755 "$etc" "$dropin"
+printf '{"allowed_uid": %s}\n' "$SUDO_UID" >"$etc/rootd.json"
+chmod 644 "$etc/rootd.json"
+printf '[Socket]\nSocketGroup=%s\n' "$SUDO_GID" >"$dropin/group.conf"
+chmod 644 "$dropin/group.conf"
+
+if [ -z "$dest" ]; then
+	systemctl daemon-reload
+	# A running service blocks restarting its socket, so stop both first.
+	systemctl stop skysworthlabs-rootd.socket skysworthlabs-rootd.service
+	systemctl enable -q skysworthlabs-rootd.socket
+	systemctl restart skysworthlabs-rootd.socket
+fi
+echo "Root service turned on for user $SUDO_UID. Check it with: skysworthlabs root-status"

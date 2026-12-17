@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- The Arch package now installs the user and root service units, a menu entry and all icon sizes, and ships `skysworthlabs-root-setup` to turn the root service on for your user.
+
 ### Fixed
 
 - Device descriptors in `~/.config/skysworthlabs/devices/` are now read by the daemon, and descriptors with malformed USB ids are skipped.
