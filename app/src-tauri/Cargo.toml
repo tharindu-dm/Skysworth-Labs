@@ -3,6 +3,7 @@ name = "skysworthlabs-app"
 description = "Tauri desktop frontend for Skysworth Labs"
 version = "0.1.1"
 edition = "2021"
+rust-version = "1.89"
 license = "MIT"
 publish = false
 
@@ -24,4 +25,5 @@ skysworthlabs-common = { path = "../../crates/common" }
 tauri = { version = "2", features = [] }
 
 [build-dependencies]
+png = "0.18"
 tauri-build = { version = "2", features = [] }

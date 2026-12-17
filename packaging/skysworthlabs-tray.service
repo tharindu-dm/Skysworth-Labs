@@ -1,6 +1,7 @@
 [Unit]
 Description=Skysworth Labs lightweight system tray
 After=graphical-session.target skysworthlabsd.service
+PartOf=graphical-session.target
 Wants=skysworthlabsd.service
 
 [Service]

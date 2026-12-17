@@ -3,11 +3,14 @@
 use ksni::blocking::TrayMethods;
 use ksni::menu::StandardItem;
 use ksni::MenuItem;
+use std::fs::{File, OpenOptions, TryLockError};
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
+
+include!(concat!(env!("OUT_DIR"), "/tray_icon.rs"));
 
 enum Action {
     Toggle(Option<String>),
@@ -40,6 +43,10 @@ impl ksni::Tray for TrayApp {
 
     fn icon_name(&self) -> String {
         "skysworthlabs".into()
+    }
+
+    fn icon_pixmap(&self) -> Vec<ksni::Icon> {
+        vec![ksni::Icon { width: ICON_WIDTH, height: ICON_HEIGHT, data: ICON_ARGB.to_vec() }]
     }
 
     fn activate(&mut self, _x: i32, _y: i32) {
@@ -90,14 +97,57 @@ fn launch_ui(toggle: bool, token: Option<String>) {
     if let Some(tok) = token {
         cmd.env("XDG_ACTIVATION_TOKEN", tok);
     }
-    if let Err(e) = cmd.spawn() {
-        eprintln!("could not launch skysworthlabs-app: {e}");
+    match cmd.spawn() {
+        Ok(mut child) => {
+            thread::spawn(move || {
+                let _ = child.wait();
+            });
+        }
+        Err(e) => eprintln!("could not launch skysworthlabs-app: {e}"),
+    }
+}
+
+enum LockState {
+    Acquired(Option<File>),
+    AlreadyRunning,
+}
+
+fn acquire_tray_lock() -> LockState {
+    let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR") else {
+        return LockState::Acquired(None);
+    };
+    let path = PathBuf::from(dir).join("skysworthlabs-tray.lock");
+    let file = match OpenOptions::new().create(true).write(true).truncate(false).open(&path) {
+        Ok(file) => file,
+        Err(e) => {
+            eprintln!("could not open tray lock {}: {e}", path.display());
+            return LockState::Acquired(None);
+        }
+    };
+    match file.try_lock() {
+        Ok(()) => LockState::Acquired(Some(file)),
+        Err(TryLockError::WouldBlock) => LockState::AlreadyRunning,
+        Err(TryLockError::Error(e)) => {
+            eprintln!("could not lock tray file {}: {e}", path.display());
+            LockState::Acquired(None)
+        }
     }
 }
 
 fn main() {
+    let _lock = match acquire_tray_lock() {
+        LockState::Acquired(file) => file,
+        LockState::AlreadyRunning => return,
+    };
+
     let (tx, rx) = mpsc::channel();
-    let handle = TrayApp { tx }.spawn().expect("failed to register StatusNotifierItem tray");
+    let handle = match (TrayApp { tx }).spawn() {
+        Ok(handle) => handle,
+        Err(e) => {
+            eprintln!("StatusNotifierItem tray unavailable: {e}");
+            return;
+        }
+    };
     while let Ok(action) = rx.recv() {
         match action {
             Action::Toggle(tok) => launch_ui(true, tok),

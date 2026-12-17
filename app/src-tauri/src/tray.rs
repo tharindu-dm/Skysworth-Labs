@@ -8,6 +8,8 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
+include!(concat!(env!("OUT_DIR"), "/tray_icon.rs"));
+
 /// What a click on the tray asks for.
 pub enum Event {
     Window(Request),
@@ -43,6 +45,10 @@ impl ksni::Tray for Hub {
 
     fn icon_name(&self) -> String {
         "skysworthlabs".into()
+    }
+
+    fn icon_pixmap(&self) -> Vec<ksni::Icon> {
+        vec![ksni::Icon { width: ICON_WIDTH, height: ICON_HEIGHT, data: ICON_ARGB.to_vec() }]
     }
 
     fn activate(&mut self, _x: i32, _y: i32) {
@@ -84,8 +90,7 @@ pub fn start(send: impl Fn(Event) + Send + 'static) -> Arc<AtomicBool> {
     let hub = Hub { send: Box::new(send), shown: Arc::clone(&shown) };
     match hub.spawn() {
         Ok(handle) => {
-            shown.store(true, Ordering::Relaxed);
-            // The handle must live as long as the program.
+            // The handle must live as long as the program; `shown` is set by `watcher_online`.
             std::mem::forget(handle);
         }
         Err(e) => eprintln!("no tray icon: {e}"),

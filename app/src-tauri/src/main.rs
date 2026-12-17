@@ -78,7 +78,26 @@ fn later(app: &AppHandle, request: Request) {
     }
 }
 
+fn external_tray_running() -> bool {
+    let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR") else {
+        return false;
+    };
+    let path = PathBuf::from(dir).join("skysworthlabs-tray.lock");
+    let Ok(file) = std::fs::OpenOptions::new().read(true).open(path) else {
+        return false;
+    };
+    matches!(file.try_lock_shared(), Err(std::fs::TryLockError::WouldBlock))
+}
+
 fn main() {
+    // Work around WebKitGTK 2.42+ DMA-BUF GBM failures on NVIDIA + Wayland.
+    if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none()
+        && std::env::var_os("WAYLAND_DISPLAY").is_some()
+        && std::path::Path::new("/proc/driver/nvidia/version").exists()
+    {
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    }
+
     let token = std::env::var("XDG_ACTIVATION_TOKEN").ok();
     let request =
         if std::env::args().any(|a| a == "--toggle") { Request::Toggle(token) } else { Request::Show(token) };
@@ -94,8 +113,9 @@ fn main() {
         None => None,
     };
 
-    let tray_managed =
-        std::env::var_os("SKY_TRAY_MANAGED").is_some() || std::env::args().any(|a| a == "--no-tray");
+    let tray_managed = std::env::var_os("SKY_TRAY_MANAGED").is_some()
+        || std::env::args().any(|a| a == "--no-tray")
+        || external_tray_running();
 
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![daemon, hub])
