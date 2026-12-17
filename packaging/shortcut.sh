@@ -14,6 +14,21 @@ usage() {
 	exit 2
 }
 
+# Detect Plasma 6 or Plasma 5 configuration tools.
+if command -v kwriteconfig6 >/dev/null; then
+	kwrite=kwriteconfig6
+	kread=$(command -v kreadconfig6 || true)
+	ksycoca=kbuildsycoca6
+elif command -v kwriteconfig5 >/dev/null; then
+	kwrite=kwriteconfig5
+	kread=$(command -v kreadconfig5 || true)
+	ksycoca=kbuildsycoca5
+else
+	kwrite=
+	kread=
+	ksycoca=
+fi
+
 # Our entry in Plasma's shortcut settings.
 setting() {
 	tool=$1
@@ -22,8 +37,8 @@ setting() {
 }
 
 rebuild() {
-	command -v kbuildsycoca6 >/dev/null || return 0
-	kbuildsycoca6 >/dev/null 2>&1 || echo "Plasma was not told about the shortcut; log out and in to apply it."
+	[ -n "$ksycoca" ] && command -v "$ksycoca" >/dev/null || return 0
+	"$ksycoca" >/dev/null 2>&1 || echo "Plasma was not told about the shortcut; log out and in to apply it."
 }
 
 # Another program's current key in the settings file.
@@ -68,11 +83,10 @@ declared() {
 }
 
 install_shortcut() {
-	if ! command -v kreadconfig6 >/dev/null || ! command -v kwriteconfig6 >/dev/null; then
-		echo "KDE tools are not installed, so the Omen key was not set up."
+	if [ -z "$kread" ] || [ -z "$kwrite" ]; then
 		return 0
 	fi
-	current=$(setting kreadconfig6 --default unset)
+	current=$(setting "$kread" --default unset)
 	free=yes
 	if [ "$current" != "$key" ] && { bound || declared; }; then free=no; fi
 	mkdir -p "$data/applications"
@@ -91,7 +105,7 @@ EOF
 	# A key chosen or switched off by the user stays as it is.
 	if [ "$current" = unset ]; then
 		if [ "$free" = yes ]; then
-			setting kwriteconfig6 "$key"
+			setting "$kwrite" "$key"
 		else
 			echo "The Omen key is already used by another shortcut, so it was left alone."
 			echo "To use it here, free it in System Settings > Keyboard > Shortcuts and run ./install again."
@@ -102,7 +116,7 @@ EOF
 
 remove_shortcut() {
 	rm -f "$desktop"
-	if command -v kwriteconfig6 >/dev/null; then setting kwriteconfig6 --delete; fi
+	if [ -n "$kwrite" ]; then setting "$kwrite" --delete; fi
 	rebuild
 }
 

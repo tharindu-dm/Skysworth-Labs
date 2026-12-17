@@ -31,7 +31,7 @@ cp "$here/app/src-tauri/icons/icon.png" "$copy/app/src-tauri/icons/"
 : >"$copy/target/release/skysworthlabs"
 : >"$copy/app/src-tauri/target/release/skysworthlabs-app"
 : >"$copy/app/src-tauri/target/release/skysworthlabs-tray"
-for tool in cargo pnpm systemctl gtk-update-icon-cache; do
+for tool in cargo pnpm pkg-config systemctl gtk-update-icon-cache; do
 	printf '#!/bin/sh\n' >"$root/stub/$tool"
 	chmod +x "$root/stub/$tool"
 done

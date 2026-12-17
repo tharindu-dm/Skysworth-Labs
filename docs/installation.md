@@ -30,7 +30,9 @@ sudo apt-get install -y build-essential pkg-config git libwebkit2gtk-4.1-dev lib
   libayatana-appindicator3-dev librsvg2-dev libudev-dev libdbus-1-dev libssl-dev
 ```
 
-Install Rust, Node.js and pnpm from their own sites on Debian and Ubuntu. The Node.js package in Ubuntu 24.04 is too old.
+Install Rust, Node.js and pnpm from their own sites on Debian and Ubuntu. The Node.js and Rust packages in Ubuntu 22.04 and 24.04 apt repositories are too old.
+
+On GNOME desktops (such as Ubuntu Desktop or Fedora Workstation), install and enable the AppIndicator / KStatusNotifierItem extension (e.g. `gnome-shell-extension-appindicator`) if you want a system tray icon; otherwise closing the window exits cleanly instead of minimizing to a hidden tray.
 
 `./install` does not install these for you. It stops and names any of `cargo`, `node`, `pnpm`, `cc` or `pkg-config` it cannot find. After installing Rust through rustup, open a new terminal so the new commands are found.
 
@@ -137,6 +139,7 @@ Backups in `~/.local/share/skysworthlabs/` are kept.
 |---|---|
 | `cargo: not found`, or `./install` lists missing tools | Install the [prerequisites](#1-install-the-prerequisites), open a new terminal and run `./install` again. |
 | A mouse or keyboard is not listed | Run `sudo ./install-root` for the udev rule, replug the device, and quit other tools that control it. |
+| Blank or crashing window on NVIDIA + Wayland | Skysworth Labs sets `WEBKIT_DISABLE_DMABUF_RENDERER=1` automatically; if needed, export it manually before starting `skysworthlabs-app`. |
 | Laptop controls are unavailable | Run `skysworthlabs root-status`. Only the account that ran `sudo ./install-root` may use the helper. |
 | Fan or network settings stay changed after uninstalling | Reboot. |
 | The Omen key does nothing | Free it in **System Settings > Keyboard > Shortcuts**, then run `./install` again. |

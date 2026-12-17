@@ -2,6 +2,13 @@
 # Build release binaries and install them for the current user. No root needed.
 # Run again after changing the code. Undo with ./uninstall.
 set -e
+if [ -n "${CARGO_TARGET_DIR:-}" ]; then
+	case "$CARGO_TARGET_DIR" in
+	/*) ;;
+	*) CARGO_TARGET_DIR="$(pwd)/$CARGO_TARGET_DIR" ;;
+	esac
+	export CARGO_TARGET_DIR
+fi
 cd "$(dirname "$0")"
 # rustup installs here, and a terminal opened before it did may not look there.
 command -v cargo >/dev/null || PATH="$PATH:${CARGO_HOME:-$HOME/.cargo}/bin"
@@ -16,6 +23,13 @@ if [ -n "$missing" ]; then
 	echo "cargo comes with Rust, from https://rustup.rs" >&2
 	exit 1
 fi
+if ! pkg-config --exists webkit2gtk-4.1 gtk+-3.0 2>/dev/null; then
+	echo "install: missing system development libraries (webkit2gtk-4.1 and/or gtk+-3.0)" >&2
+	echo "Install the prerequisites, then run ./install again. See docs/installation.md" >&2
+	exit 1
+fi
+target_dir=${CARGO_TARGET_DIR:-target}
+tauri_target=${CARGO_TARGET_DIR:-app/src-tauri/target}
 cargo build --release -q -p skysworthlabs-daemon -p skysworthlabs-cli -p skysworthlabs-rootd
 (cd app && pnpm install --frozen-lockfile && pnpm run tauri build --no-bundle)
 cargo build --release -q --manifest-path app/src-tauri/Cargo.toml --bin skysworthlabs-tray
@@ -25,10 +39,10 @@ sh packaging/migrate.sh
 bin="$HOME/.local/bin"
 data="${XDG_DATA_HOME:-$HOME/.local/share}"
 units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
-install -Dm755 target/release/skysworthlabsd "$bin/skysworthlabsd"
-install -Dm755 target/release/skysworthlabs "$bin/skysworthlabs"
-install -Dm755 app/src-tauri/target/release/skysworthlabs-app "$bin/skysworthlabs-app"
-install -Dm755 app/src-tauri/target/release/skysworthlabs-tray "$bin/skysworthlabs-tray"
+install -Dm755 "$target_dir/release/skysworthlabsd" "$bin/skysworthlabsd"
+install -Dm755 "$target_dir/release/skysworthlabs" "$bin/skysworthlabs"
+install -Dm755 "$tauri_target/release/skysworthlabs-app" "$bin/skysworthlabs-app"
+install -Dm755 "$tauri_target/release/skysworthlabs-tray" "$bin/skysworthlabs-tray"
 hicolor="$data/icons/hicolor"
 install -Dm644 packaging/icons/skysworthlabs.svg "$hicolor/scalable/apps/skysworthlabs.svg"
 for size in 16 24 32 48 64 128 256 512; do
@@ -48,7 +62,7 @@ cat > "$data/applications/skysworthlabs-app.desktop" <<DESKTOP
 Type=Application
 Name=Skysworth Labs
 Comment=Laptop, peripheral, headset and storage controls
-Exec=$bin/skysworthlabs-app
+Exec="$bin/skysworthlabs-app"
 Icon=skysworthlabs
 StartupWMClass=skysworthlabs-app
 Categories=Settings;HardwareSettings;

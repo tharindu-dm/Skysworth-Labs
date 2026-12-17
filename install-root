@@ -3,6 +3,13 @@
 # Run: sudo ./install-root        Undo: sudo ./uninstall-root
 set -eu
 umask 022
+if [ -n "${CARGO_TARGET_DIR:-}" ]; then
+	case "$CARGO_TARGET_DIR" in
+	/*) ;;
+	*) CARGO_TARGET_DIR="$(pwd)/$CARGO_TARGET_DIR" ;;
+	esac
+	export CARGO_TARGET_DIR
+fi
 cd "$(dirname "$0")"
 die() {
 	echo "install-root: $*" >&2
@@ -12,7 +19,8 @@ number() { case $1 in '' | *[!0-9]*) return 1 ;; esac }
 
 dest=${DESTDIR:-}
 # Only a test folder may be filled without root, or from another binary.
-binary=target/release/skysworthlabs-rootd
+target_dir=${CARGO_TARGET_DIR:-target}
+binary="$target_dir/release/skysworthlabs-rootd"
 owner="-o root -g root"
 if [ -n "$dest" ]; then
 	binary=${ROOTD_BIN:-$binary}
