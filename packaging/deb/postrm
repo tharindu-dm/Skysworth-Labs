@@ -1,0 +1,5 @@
+#!/bin/sh
+set -e
+udevadm control --reload 2>/dev/null || true
+gtk-update-icon-cache -qtf /usr/share/icons/hicolor 2>/dev/null || true
+exit 0

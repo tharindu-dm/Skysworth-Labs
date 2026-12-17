@@ -1,0 +1,8 @@
+#!/bin/sh
+set -e
+# Hands the laptop back while the programs that do it are still installed. An upgrade keeps the service.
+if [ "$1" = remove ] && [ -f /etc/skysworthlabs/rootd.json ]; then
+	/usr/bin/skysworthlabs-root-setup --remove ||
+		echo "skysworthlabs: could not turn the root service off; reboot if the fans or network stay changed" >&2
+fi
+exit 0
