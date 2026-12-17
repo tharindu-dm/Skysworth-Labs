@@ -65,7 +65,7 @@ fn restore_laptop(dry_run: bool) -> Result<(), Box<dyn Error>> {
     };
     let actions = restore_fans(Path::new("/sys"), dry_run)?;
     if actions.is_empty() {
-        println!("no hp fan control found");
+        println!("no supported fan control found");
     }
     for action in actions {
         println!("{}{action}", if dry_run { "would " } else { "" });

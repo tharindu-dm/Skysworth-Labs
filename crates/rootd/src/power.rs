@@ -6,17 +6,18 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-const ZONE: &str = "class/powercap/intel-rapl:0";
+const ZONES: &[&str] = &["class/powercap/intel-rapl:0", "class/powercap/intel-rapl-mmio:0"];
 const SAVED: &str = "power.json";
 pub const FAN_CHIPS: &[&str] = &["hp", "asus-nb-wmi", "thinkpad", "dell_smm", "acer", "lenovo_legion"];
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 struct Limits {
     long: u64,
-    short: u64,
+    #[serde(default)]
+    short: Option<u64>,
 }
 
-const COOL: Limits = Limits { long: COOL_LONG_UW, short: COOL_SHORT_UW };
+const COOL: Limits = Limits { long: COOL_LONG_UW, short: Some(COOL_SHORT_UW) };
 
 pub struct Power {
     sys: PathBuf,
@@ -73,7 +74,12 @@ impl Power {
         self.cool = self.cool && self.has_saved_limits();
         let limits = if self.cool {
             self.limits().and_then(|now| {
-                if (now.long, now.short) == (COOL.long, COOL.short) {
+                let short_matches = match (now.short, COOL.short) {
+                    (Some(cur), Some(want)) => cur == want,
+                    (None, _) => true,
+                    (Some(_), None) => true,
+                };
+                if now.long == COOL.long && short_matches {
                     Ok(())
                 } else {
                     self.write_limits(COOL)
@@ -113,36 +119,60 @@ impl Power {
         self.run.join(SAVED).exists()
     }
 
-    fn limit_path(&self, constraint: u8) -> PathBuf {
-        self.sys.join(ZONE).join(format!("constraint_{constraint}_power_limit_uw"))
+    fn rapl_zone(&self) -> PathBuf {
+        ZONES
+            .iter()
+            .map(|zone| self.sys.join(zone))
+            .find(|dir| dir.join("constraint_0_power_limit_uw").exists())
+            .unwrap_or_else(|| self.sys.join(ZONES[0]))
+    }
+
+    fn limit_path(&self, zone: &Path, constraint: u8) -> PathBuf {
+        zone.join(format!("constraint_{constraint}_power_limit_uw"))
     }
 
     fn limits(&self) -> io::Result<Limits> {
-        let read = |constraint| {
-            let path = self.limit_path(constraint);
-            let text = fs::read_to_string(&path).map_err(|e| context(&path, e))?;
-            text.trim()
-                .parse::<u64>()
-                .map_err(|e| context(&path, io::Error::new(io::ErrorKind::InvalidData, e)))
+        let zone = self.rapl_zone();
+        let read_opt = |constraint| -> io::Result<Option<u64>> {
+            let path = self.limit_path(&zone, constraint);
+            match fs::read_to_string(&path) {
+                Ok(text) => text
+                    .trim()
+                    .parse::<u64>()
+                    .map(Some)
+                    .map_err(|e| context(&path, io::Error::new(io::ErrorKind::InvalidData, e))),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+                Err(e) => Err(context(&path, e)),
+            }
         };
-        Ok(Limits { long: read(0)?, short: read(1)? })
+        let long_path = self.limit_path(&zone, 0);
+        let long = read_opt(0)?.ok_or_else(|| {
+            context(&long_path, io::Error::new(io::ErrorKind::NotFound, "power limit missing"))
+        })?;
+        Ok(Limits { long, short: read_opt(1)? })
     }
 
     fn write_limits(&self, limits: Limits) -> io::Result<()> {
+        let zone = self.rapl_zone();
         let write = |constraint, value: u64| {
-            let path = self.limit_path(constraint);
+            let path = self.limit_path(&zone, constraint);
             fs::write(&path, value.to_string()).map_err(|e| context(&path, e))
         };
-        let long = write(0, limits.long);
-        let short = write(1, limits.short);
-        long.and(short)
+        write(0, limits.long)?;
+        if let Some(short) = limits.short {
+            let short_path = self.limit_path(&zone, 1);
+            if short_path.exists() {
+                write(1, short)?;
+            }
+        }
+        Ok(())
     }
 
     fn need_fan(&self, found: bool) -> io::Result<()> {
         if found {
             Ok(())
         } else {
-            Err(io::Error::new(io::ErrorKind::NotFound, "the HP fan driver is not loaded"))
+            Err(io::Error::new(io::ErrorKind::NotFound, "no supported fan driver is loaded"))
         }
     }
 

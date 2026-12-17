@@ -220,3 +220,30 @@ fn cool_is_applied_again_after_a_restart_but_max_fan_is_not() {
     machine.service(root).reapply_laptop().unwrap();
     assert!(machine.did().is_empty());
 }
+
+#[test]
+fn cool_mode_succeeds_even_when_power_profiles_daemon_fails() {
+    struct BrokenProfiles;
+    impl Profiles for BrokenProfiles {
+        fn get(&mut self) -> Result<String, String> {
+            Err("no PPD".into())
+        }
+        fn set(&mut self, _name: &str) -> Result<(), String> {
+            Err("no PPD".into())
+        }
+    }
+    let machine = Machine::new();
+    machine.sensors("45000000");
+    let root = machine.root("\"done\"\n");
+    let laptop = Laptop::new(
+        machine.dir.join("sys"),
+        machine.dir.join("performance.json"),
+        root,
+        Box::new(BrokenProfiles),
+    );
+    let mut service: Service<FakeDevice> =
+        Service::new(machine.dir.join("backups"), Box::new(|| Ok(None))).with_laptop(laptop);
+    let reply = service.handle(Command::SetMode { mode: PerfMode::Cool });
+    assert!(matches!(reply, Response::Performance(_)), "{reply:?}");
+    assert_eq!(machine.did(), [COOL_ON]);
+}

@@ -77,6 +77,7 @@ impl Laptop {
 
     fn limit_uw(&self) -> Option<u64> {
         number(self.sys.join("class/powercap/intel-rapl:0/constraint_0_power_limit_uw"))
+            .or_else(|| number(self.sys.join("class/powercap/intel-rapl-mmio:0/constraint_0_power_limit_uw")))
     }
 
     pub fn read(&mut self) -> Performance {
@@ -121,7 +122,12 @@ impl Laptop {
             PerfMode::Powersave => "power-saver",
             PerfMode::Cool | PerfMode::Balanced => "balanced",
         };
-        self.profiles.set(profile)?;
+        if mode == PerfMode::Cool {
+            // Cool enforces RAPL limits via rootd; power-profiles-daemon is best-effort.
+            let _ = self.profiles.set(profile);
+        } else {
+            self.profiles.set(profile)?;
+        }
         let cool = mode == PerfMode::Cool;
         if let Err(e) = root_client::send(&self.root, RootCommand::SetCool { on: cool }) {
             // Without a limit in force there was nothing for the root service to lift.

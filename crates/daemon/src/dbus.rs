@@ -345,6 +345,7 @@ pub fn get_power_profile() -> Result<String, String> {
 
 pub fn set_power_profile(profile: &str) -> Result<(), String> {
     let conn = system_conn().ok_or("system D-Bus is unavailable")?;
+    let mut last_err = None;
     for (dest, path, iface) in [
         ("net.hadess.PowerProfiles", "/net/hadess/PowerProfiles", "net.hadess.PowerProfiles"),
         (
@@ -359,13 +360,17 @@ pub fn set_power_profile(profile: &str) -> Result<(), String> {
             .and_then(|b| b.build())
         {
             if let Ok(iface_name) = iface.try_into() {
-                if props.set(iface_name, "ActiveProfile", Value::from(profile)).is_ok() {
-                    return Ok(());
+                match props.set(iface_name, "ActiveProfile", Value::from(profile)) {
+                    Ok(()) => return Ok(()),
+                    Err(e) => last_err = Some(e.to_string()),
                 }
             }
         }
     }
-    Err(format!("could not set power profile to {profile}"))
+    match last_err {
+        Some(err) => Err(format!("could not set power profile to {profile}: {err}")),
+        None => Err(format!("could not set power profile to {profile}: PowerProfiles D-Bus unavailable")),
+    }
 }
 
 type FwupdEntry = (Instant, Vec<FirmwareUpdate>, Option<String>);

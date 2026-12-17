@@ -166,3 +166,25 @@ fn a_restore_from_outside_is_not_undone() {
     running.reassert().unwrap();
     assert_eq!(machine.limits(), original());
 }
+
+#[test]
+fn cool_works_without_constraint_1_and_with_mmio_zone() {
+    let machine = Machine::new();
+    fs::remove_file(machine.sys.join(SHORT)).unwrap();
+    let mut power = machine.power();
+    power.set_cool(true).unwrap();
+    assert_eq!(machine.get(LONG), "25000000");
+    power.set_cool(false).unwrap();
+    assert_eq!(machine.get(LONG), "45000000");
+
+    // Fallback to intel-rapl-mmio:0 when intel-rapl:0 is absent.
+    fs::remove_dir_all(machine.sys.join("class/powercap/intel-rapl:0")).unwrap();
+    let mmio_long = "class/powercap/intel-rapl-mmio:0/constraint_0_power_limit_uw";
+    fs::create_dir_all(machine.sys.join("class/powercap/intel-rapl-mmio:0")).unwrap();
+    machine.put(mmio_long, "35000000\n");
+    let mut power = machine.power();
+    power.set_cool(true).unwrap();
+    assert_eq!(machine.get(mmio_long), "25000000");
+    power.restore().unwrap();
+    assert_eq!(machine.get(mmio_long), "35000000");
+}
