@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-const NOT_INSTALLED: &str = "Root service not installed. Run sudo ./install-root.";
+const NOT_INSTALLED: &str = "Root service not installed. Run sudo skysworthlabs-root-setup (package install) or sudo ./install-root (source checkout).";
 
 /// Everything the service did, in order.
 type Log = Arc<Mutex<Vec<String>>>;

@@ -11,9 +11,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread::{self, JoinHandle};
 
-const NOT_INSTALLED: &str = "Root service not installed. Run sudo ./install-root.";
-const OUTDATED: &str = "Root service is outdated. Run sudo ./install-root.";
-const NO_ACCESS: &str = "No access to the root service. Run sudo ./install-root.";
+const NOT_INSTALLED: &str = "Root service not installed. Run sudo skysworthlabs-root-setup (package install) or sudo ./install-root (source checkout).";
+const OUTDATED: &str = "Root service is outdated. Run sudo skysworthlabs-root-setup (package install) or sudo ./install-root (source checkout).";
+const NO_ACCESS: &str = "No access to the root service. Run sudo skysworthlabs-root-setup (package install) or sudo ./install-root (source checkout).";
 const NO_ANSWER: &str = "The root service did not answer. Check: systemctl status skysworthlabs-rootd";
 
 fn temp_dir() -> PathBuf {
