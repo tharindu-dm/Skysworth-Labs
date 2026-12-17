@@ -26,7 +26,7 @@ export function modeOptions(root: string | null): Option<PerfMode>[] {
     {
       id: "cool",
       label: "Cool",
-      about: "Limits the processor to 25 W. Under load it ran about 25 °C cooler after a minute, and slower.",
+      about: "Limits the processor to 25 W for lower temperatures and quieter fans.",
       disabled: root !== null,
     },
     { id: "powersave", label: "Powersave", about: "The system's power-saver profile for quiet, low-draw operation.", disabled: false },
@@ -40,6 +40,6 @@ export function fanOptions(root: string | null, fanControl = true, chassis?: "la
   const host = chassis === "desktop" ? "system's" : "laptop's";
   return [
     { id: "auto", label: "Auto", about: `The ${host} firmware controls the fans.`, disabled },
-    { id: "max", label: "Max", about: "Both fans at full speed. Loud.", disabled },
+    { id: "max", label: "Max", about: "Runs fans at full speed.", disabled },
   ];
 }

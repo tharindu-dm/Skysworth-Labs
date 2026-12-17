@@ -108,10 +108,12 @@
         <div class="mini-art"><PeripheralIcons kind="display" active={(now?.displays.length ?? 0) > 0} /></div>
         <h3>Displays ({now?.displays.length ?? 0})</h3>
         <p class="sub">
-          {#if now && now.displays.length > 0}
+          {#if !now}
+            Scanning displays…
+          {:else if now.displays.length > 0}
             {now.displays.map((d) => d.name ?? d.connector).join(", ")}
           {:else}
-            Scanning displays…
+            No displays detected
           {/if}
         </p>
       </Card>
@@ -122,10 +124,12 @@
         <div class="mini-art"><PeripheralIcons kind="drive" active={(now?.drives.length ?? 0) > 0} /></div>
         <h3>Drives ({now?.drives.length ?? 0})</h3>
         <p class="sub">
-          {#if now && now.drives.length > 0}
+          {#if !now}
+            Scanning storage…
+          {:else if now.drives.length > 0}
             {now.drives.filter((d) => d.removable).length} external · {now.drives.length} total
           {:else}
-            Scanning storage…
+            No drives detected
           {/if}
         </p>
       </Card>
@@ -230,7 +234,7 @@
         <p class="dim">No input devices found.</p>
       {:else}
         <ul class="list">
-          {#each now.inputs as inp (inp.name + inp.kind)}
+          {#each now.inputs as inp, i (`${inp.name}-${inp.kind}-${i}`)}
             <li>
               <span>{inp.name}</span>
               <span class="tag">{inp.kind}</span>

@@ -15,7 +15,7 @@
   let vitals = $state<Vitals | null>(null);
   let perf = $state<Performance | null>(null);
   let error = $state<string | null>(null);
-  let page: ReturnType<typeof watch<{ v: Vitals; p: Performance }>>;
+  let page: ReturnType<typeof watch<{ v: Vitals | null; p: Performance | null }>>;
 
   const tempUnit = $derived(getTempUnit());
   const isDesktop = $derived(devices?.chassis === "desktop");
@@ -45,13 +45,19 @@
   onMount(() => {
     page = watch(
       async () => {
-        const [v, p] = await Promise.all([askVitals({ cmd: "vitals" }), askPerf({ cmd: "performance" })]);
-        return { v, p };
+        const [vRes, pRes] = await Promise.allSettled([askVitals({ cmd: "vitals" }), askPerf({ cmd: "performance" })]);
+        if (vRes.status === "rejected" && pRes.status === "rejected") {
+          throw vRes.reason;
+        }
+        return {
+          v: vRes.status === "fulfilled" ? vRes.value : null,
+          p: pRes.status === "fulfilled" ? pRes.value : null,
+        };
       },
       {
         value: ({ v, p }) => {
-          vitals = v;
-          perf = p;
+          if (v) vitals = v;
+          if (p) perf = p;
         },
         error: (e) => (error = e),
       },

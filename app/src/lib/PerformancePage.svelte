@@ -83,7 +83,7 @@
         onpick={(mode) => change({ cmd: "set_fan", mode })} />
       <ul>{#each fans as fan (fan.id)}<li><b>{fan.label}.</b> {fan.about}</li>{/each}</ul>
       {#if !now.fan_control}
-        <p class="dim">Firmware fan control requires the HP thermal driver (`hp-wmi`).</p>
+        <p class="dim">Firmware fan control is not supported on this hardware.</p>
       {:else}
         <p class="dim">Choosing a speed yourself is not built yet.</p>
       {/if}

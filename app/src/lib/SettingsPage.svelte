@@ -61,7 +61,7 @@
         <li>
           <div>
             <b>CPU Scheduler (sched-ext)</b>
-            <span class="dim">{now.scheduler ?? "Default kernel EEVDF (scx inactive)"}</span>
+            <span class="dim">{now.scheduler ?? "Default kernel scheduler"}</span>
           </div>
         </li>
         <li>
