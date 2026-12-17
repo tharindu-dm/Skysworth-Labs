@@ -7,8 +7,19 @@ use std::path::Path;
 const DEPTH: usize = 5;
 
 /// The app a control group belongs to, from systemd's naming scheme for desktop apps:
-/// `app[-launcher]-ID[@random].service` and `app[-launcher]-ID-random.scope`.
+/// `app[-launcher]-ID[@random].service`, `app[-launcher]-ID-random.scope`,
+/// and Snap scopes (`snap.<pkg>.<app>-<uuid>.scope` / `snap.<pkg>.<app>.<uuid>.scope`).
 pub fn app_id(group: &str) -> Option<String> {
+    if let Some(snap) = group.strip_prefix("snap.").and_then(|s| s.strip_suffix(".scope")) {
+        let mut parts = snap.splitn(2, '.');
+        let pkg = parts.next()?.trim();
+        let rest = parts.next().unwrap_or("");
+        let app = strip_snap_suffix(rest);
+        let app = app.split('.').next().unwrap_or(app);
+        let id = if app.is_empty() || app == pkg { pkg.to_string() } else { format!("{pkg}_{app}") };
+        return (!id.is_empty()).then_some(id);
+    }
+
     let id = if let Some(name) = group.strip_suffix(".service") {
         let name = name.strip_prefix("app-")?;
         name.split_once('@').map_or(name, |(id, _)| id)
@@ -23,6 +34,55 @@ pub fn app_id(group: &str) -> Option<String> {
     let id = id.rsplit_once('-').map_or(id, |(_, id)| id);
     let id = unescape(id)?;
     (!id.is_empty()).then_some(id)
+}
+
+/// Strips a trailing Snap scope instance/UUID suffix (digits, hex-with-digits, or UUID).
+fn strip_snap_suffix(name: &str) -> &str {
+    // Strip a trailing UUID (`8-4-4-4-12` hex) separated by `-` or `.`.
+    if name.len() > 37 {
+        let (prefix, tail) = name.split_at(name.len() - 36);
+        if (prefix.ends_with('-') || prefix.ends_with('.')) && is_uuid(tail) {
+            return &prefix[..prefix.len() - 1];
+        }
+    }
+    match name.rsplit_once('-') {
+        Some((id, random))
+            if !random.is_empty()
+                && (random.bytes().all(|b| b.is_ascii_digit())
+                    || (random.len() >= 4
+                        && random.bytes().all(|b| b.is_ascii_hexdigit())
+                        && random.bytes().any(|b| b.is_ascii_digit()))) =>
+        {
+            id
+        }
+        _ => match name.rsplit_once('.') {
+            Some((id, random))
+                if random.len() >= 4
+                    && random.bytes().all(|b| b.is_ascii_hexdigit())
+                    && random.bytes().any(|b| b.is_ascii_digit()) =>
+            {
+                id
+            }
+            _ => name,
+        },
+    }
+}
+
+fn is_uuid(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    if bytes.len() != 36 {
+        return false;
+    }
+    for (i, &b) in bytes.iter().enumerate() {
+        let hyphen = matches!(i, 8 | 13 | 18 | 23);
+        if hyphen && b != b'-' {
+            return false;
+        }
+        if !hyphen && !b.is_ascii_hexdigit() {
+            return false;
+        }
+    }
+    true
 }
 
 /// Undoes systemd's `\xNN` escapes.

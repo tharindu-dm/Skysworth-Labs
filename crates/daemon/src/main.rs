@@ -417,10 +417,14 @@ async fn serve_async(mut stream: UnixStream, hub: &DaemonHub) -> std::io::Result
 /// Where desktop files live: the user's own folder first.
 fn data_folders(own: &std::path::Path) -> Vec<PathBuf> {
     let system = std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".into());
-    let flatpak = [own.join("flatpak/exports/share"), "/var/lib/flatpak/exports/share".into()];
+    let extra = [
+        own.join("flatpak/exports/share"),
+        "/var/lib/flatpak/exports/share".into(),
+        "/var/lib/snapd/desktop".into(),
+    ];
     std::iter::once(own.to_path_buf())
         .chain(system.split(':').filter(|d| !d.is_empty()).map(PathBuf::from))
-        .chain(flatpak)
+        .chain(extra)
         .collect()
 }
 
