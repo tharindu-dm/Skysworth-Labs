@@ -32,3 +32,20 @@ Skysworth Labs uses a two-tier model for Bluetooth audio:
    - Reads active PipeWire / PulseAudio sink volume, mute state, Bluetooth codec (`LDAC`, `AAC`, `SBC`, etc.), and profile (`a2dp-sink`, `headset-head-unit`) via `pactl`, and exposes volume/mute controls.
 2. **Soundcore Tier (`crates/soundcore`):**
    - When a Soundcore Space Q45 (`A3040`) is connected, Skysworth Labs opens RFCOMM channel 15 to read firmware/serial/EQ/paired-devices state and control Ambient Sound modes (Noise Cancelling, Transparency, Normal).
+
+## Device Descriptors (`registry/devices/*.toml`)
+
+Descriptors map a USB ID or a Bluetooth name to a page in the app. Built-in ones are compiled in (`crates/registry/src/lib.rs`, `BUILTIN_TOMLS`). Add your own without rebuilding by putting a `.toml` file in `$XDG_CONFIG_HOME/skysworthlabs/devices/` (default `~/.config/skysworthlabs/devices/`) and restarting `skysworthlabsd`. A file with the same `id` replaces the built-in one, and an invalid file is skipped with a message in the daemon log.
+
+```toml
+[device]
+id = "my-mouse"            # unique; reuse a built-in id to override it
+name = "My Mouse"
+category = "mouse"         # mouse, keyboard, gamepad or headset
+protocol = "hidpp20"       # hidpp20, hid_playstation or soundcore_rfcomm
+vendor_id = "046d"         # four hex digits (find them with lsusb)
+product_ids = ["c094"]
+route = "#/mouse"          # page opened from the device list
+```
+
+Bluetooth devices use `bt_name_patterns = ["part of the name"]` instead of USB ids. IDs here only pick a page; the features a device offers are still probed from the device itself.

@@ -24,7 +24,7 @@ pub struct SinkInfo {
 }
 
 pub fn is_soundcore_q45(name: &str) -> bool {
-    let reg = skysworthlabs_registry::Registry::load(None);
+    let reg = skysworthlabs_registry::Registry::shared();
     reg.lookup_bt_name(name).is_some_and(|d| d.device.protocol == "soundcore_rfcomm")
 }
 

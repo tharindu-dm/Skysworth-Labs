@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Device descriptors in `~/.config/skysworthlabs/devices/` are now read by the daemon, and descriptors with malformed USB ids are skipped.
 - The root service no longer panics on a GPU whose reported tuning limits are inverted or outside the safety range.
 
 ## [0.1.2] - 2026-12-04
