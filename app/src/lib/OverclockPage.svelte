@@ -15,6 +15,18 @@
   let lockMem = $state(false);
   let page: ReturnType<typeof watch<OverclockView>>;
 
+  const coreLockMin = $derived(draft?.locked_core_min_mhz ?? 210);
+  const coreLockMax = $derived(draft?.locked_core_max_mhz ?? now?.gpu?.core_max_mhz ?? null);
+  const coreLockInvalid = $derived(
+    lockCore && (coreLockMin == null || coreLockMin <= 0 || coreLockMax == null || coreLockMax <= 0),
+  );
+
+  const memLockMin = $derived(draft?.locked_mem_min_mhz ?? 405);
+  const memLockMax = $derived(draft?.locked_mem_max_mhz ?? now?.gpu?.mem_max_mhz ?? null);
+  const memLockInvalid = $derived(
+    lockMem && (memLockMin == null || memLockMin <= 0 || memLockMax == null || memLockMax <= 0),
+  );
+
   function syncDraft(view: OverclockView) {
     now = view;
     if (!draft && view.gpu) {
@@ -30,12 +42,16 @@
 
   async function save() {
     if (!draft || !now?.gpu) return;
+    if (coreLockInvalid || memLockInvalid) {
+      error = "Enter both positive min and max MHz to lock clocks.";
+      return;
+    }
     const payload: GpuTuning = {
       ...$state.snapshot(draft),
       locked_core_min_mhz: lockCore ? (draft.locked_core_min_mhz ?? 210) : null,
-      locked_core_max_mhz: lockCore ? (draft.locked_core_max_mhz ?? now.gpu.core_max_mhz ?? 2100) : null,
+      locked_core_max_mhz: lockCore ? (draft.locked_core_max_mhz ?? now.gpu.core_max_mhz) : null,
       locked_mem_min_mhz: lockMem ? (draft.locked_mem_min_mhz ?? 405) : null,
-      locked_mem_max_mhz: lockMem ? (draft.locked_mem_max_mhz ?? now.gpu.mem_max_mhz ?? 5871) : null,
+      locked_mem_max_mhz: lockMem ? (draft.locked_mem_max_mhz ?? now.gpu.mem_max_mhz) : null,
     };
     await apply({ cmd: "set_gpu_overclock", ...payload });
   }
@@ -80,6 +96,7 @@
       </div>
 
       {#if draft}
+        {@const powerSupported = gpu.power_min_w != null && gpu.power_max_w != null && gpu.power_min_w < gpu.power_max_w}
         <Card>
           <h2>Clocks & Power</h2>
           <div class="field">
@@ -92,8 +109,14 @@
           </div>
           <div class="field">
             <div class="row"><span>Power Limit</span><b>{draft.power_w} W</b></div>
-            <input type="range" min={Math.max(25, gpu.power_min_w ?? 25)} max={gpu.power_max_w ?? 75} step="1" bind:value={draft.power_w} disabled={!!now.root || busy} />
-            <span class="dim">Default: {gpu.power_default_w ?? 60} W · Max: {gpu.power_max_w ?? 75} W</span>
+            <input type="range" min={gpu.power_min_w ?? draft.power_w} max={gpu.power_max_w ?? draft.power_w} step="1" bind:value={draft.power_w} disabled={!!now.root || busy || !powerSupported} />
+            <span class="dim">
+              {#if powerSupported}
+                Default: {gpu.power_default_w ?? "—"} W · Max: {gpu.power_max_w ?? "—"} W
+              {:else}
+                Power limit adjustment is locked on this GPU ({gpu.power_default_w ?? gpu.power_w ?? "—"} W).
+              {/if}
+            </span>
           </div>
         </Card>
 
@@ -106,8 +129,11 @@
           {#if lockCore}
             <div class="pair">
               <label>Min <input type="number" min="210" max={gpu.core_max_mhz ?? 2100} bind:value={draft.locked_core_min_mhz} placeholder="210" /></label>
-              <label>Max <input type="number" min="210" max={gpu.core_max_mhz ?? 2100} bind:value={draft.locked_core_max_mhz} placeholder={String(gpu.core_max_mhz ?? 2100)} /></label>
+              <label>Max <input type="number" min="210" max={gpu.core_max_mhz ?? 2100} bind:value={draft.locked_core_max_mhz} placeholder={gpu.core_max_mhz != null ? String(gpu.core_max_mhz) : "Max"} /></label>
             </div>
+            {#if coreLockInvalid}
+              <p class="dim">Enter both positive min and max MHz to lock graphics clocks.</p>
+            {/if}
           {/if}
 
           <label class="check">
@@ -116,9 +142,12 @@
           </label>
           {#if lockMem}
             <div class="pair">
-              <label>Min <input type="number" min="200" max={gpu.mem_max_mhz ?? 5871} bind:value={draft.locked_mem_min_mhz} placeholder="405" /></label>
-              <label>Max <input type="number" min="200" max={gpu.mem_max_mhz ?? 5871} bind:value={draft.locked_mem_max_mhz} placeholder={String(gpu.mem_max_mhz ?? 5871)} /></label>
+              <label>Min <input type="number" min="200" max={gpu.mem_max_mhz ?? 8000} bind:value={draft.locked_mem_min_mhz} placeholder="405" /></label>
+              <label>Max <input type="number" min="200" max={gpu.mem_max_mhz ?? 8000} bind:value={draft.locked_mem_max_mhz} placeholder={gpu.mem_max_mhz != null ? String(gpu.mem_max_mhz) : "Max"} /></label>
             </div>
+            {#if memLockInvalid}
+              <p class="dim">Enter both positive min and max MHz to lock memory clocks.</p>
+            {/if}
           {/if}
 
           <label class="check">
@@ -127,7 +156,7 @@
           </label>
 
           <div class="actions">
-            <button class="primary" onclick={save} disabled={!!now.root || busy}>Apply</button>
+            <button class="primary" onclick={save} disabled={!!now.root || busy || coreLockInvalid || memLockInvalid}>Apply</button>
             <button onclick={reset} disabled={!!now.root || busy}>Reset to Defaults</button>
           </div>
         </Card>

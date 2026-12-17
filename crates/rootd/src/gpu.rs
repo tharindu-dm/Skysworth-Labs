@@ -14,6 +14,7 @@ type NvmlReturn = c_uint;
 type NvmlDevice = *mut c_void;
 
 const NVML_SUCCESS: NvmlReturn = 0;
+const NVML_ERROR_NOT_SUPPORTED: NvmlReturn = 3;
 
 struct Nvml {
     lib: *mut c_void,
@@ -144,7 +145,48 @@ pub fn reset_if_applied(run: &std::path::Path) -> Result<(), String> {
     res
 }
 
+/// Validates that clock locks specify both positive bounds when enabled.
+pub fn validate_tuning(tuning: &GpuTuning) -> Result<(), String> {
+    match (tuning.locked_core_min_mhz, tuning.locked_core_max_mhz) {
+        (None, None) => {}
+        (Some(lo), Some(hi)) if lo > 0 && hi > 0 => {}
+        _ => return Err("locked core clocks require both positive min and max MHz".into()),
+    }
+    match (tuning.locked_mem_min_mhz, tuning.locked_mem_max_mhz) {
+        (None, None) => {}
+        (Some(lo), Some(hi)) if lo > 0 && hi > 0 => {}
+        _ => return Err("locked memory clocks require both positive min and max MHz".into()),
+    }
+    Ok(())
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum PowerLimitPlan {
+    Skip,
+    Apply(u32),
+    Reject(String),
+}
+
+fn decide_power_limit(
+    requested_w: u32,
+    clamped_w: u32,
+    bounds_w: Option<(u32, u32)>,
+    default_w: Option<u32>,
+    current_w: Option<u32>,
+) -> PowerLimitPlan {
+    if let Some((lo, hi)) = bounds_w {
+        if lo >= hi {
+            if requested_w == lo || default_w == Some(requested_w) || current_w == Some(requested_w) {
+                return PowerLimitPlan::Skip;
+            }
+            return PowerLimitPlan::Reject(format!("power limit is locked at {lo} W on this GPU"));
+        }
+    }
+    PowerLimitPlan::Apply(clamped_w)
+}
+
 pub fn apply(tuning: &GpuTuning) -> Result<(), String> {
+    validate_tuning(tuning)?;
     let nvml = Nvml::open()?;
     let dev = nvml.device0()?;
 
@@ -156,30 +198,50 @@ pub fn apply(tuning: &GpuTuning) -> Result<(), String> {
         nvml.sym::<unsafe extern "C" fn(NvmlDevice, c_uint) -> NvmlReturn>(c"nvmlDeviceSetPersistenceMode")
     {
         let rc = unsafe { set_pm(dev, u32::from(clamped.persistence)) };
-        if rc != NVML_SUCCESS {
+        if rc != NVML_SUCCESS && !(rc == NVML_ERROR_NOT_SUPPORTED && !clamped.persistence) {
             return Err(format!("persistence mode: {}", nvml.error_str(rc)));
         }
     }
 
-    let set_pl: unsafe extern "C" fn(NvmlDevice, c_uint) -> NvmlReturn =
-        nvml.sym(c"nvmlDeviceSetPowerManagementLimit")?;
-    let rc = unsafe { set_pl(dev, clamped.power_w * 1000) };
-    if rc != NVML_SUCCESS {
-        return Err(format!("power limit: {}", nvml.error_str(rc)));
+    let default_w = read_default_power_w(&nvml, dev);
+    let current_w = read_current_power_w(&nvml, dev);
+    match decide_power_limit(tuning.power_w, clamped.power_w, power_bounds, default_w, current_w) {
+        PowerLimitPlan::Skip => {}
+        PowerLimitPlan::Reject(msg) => return Err(msg),
+        PowerLimitPlan::Apply(target_w) => {
+            let set_pl: unsafe extern "C" fn(NvmlDevice, c_uint) -> NvmlReturn =
+                nvml.sym(c"nvmlDeviceSetPowerManagementLimit")?;
+            let rc = unsafe { set_pl(dev, target_w * 1000) };
+            if rc != NVML_SUCCESS {
+                let matches_current = rc == NVML_ERROR_NOT_SUPPORTED
+                    && (default_w == Some(target_w) || current_w == Some(target_w));
+                if !matches_current {
+                    return Err(format!("power limit: {}", nvml.error_str(rc)));
+                }
+            }
+        }
     }
 
-    let set_gpc: unsafe extern "C" fn(NvmlDevice, c_int) -> NvmlReturn =
-        nvml.sym(c"nvmlDeviceSetGpcClkVfOffset")?;
-    let rc = unsafe { set_gpc(dev, clamped.core_offset_mhz) };
-    if rc != NVML_SUCCESS {
-        return Err(format!("core offset: {}", nvml.error_str(rc)));
+    match nvml.sym::<unsafe extern "C" fn(NvmlDevice, c_int) -> NvmlReturn>(c"nvmlDeviceSetGpcClkVfOffset") {
+        Ok(set_gpc) => {
+            let rc = unsafe { set_gpc(dev, clamped.core_offset_mhz) };
+            if rc != NVML_SUCCESS && !(rc == NVML_ERROR_NOT_SUPPORTED && clamped.core_offset_mhz == 0) {
+                return Err(format!("core offset: {}", nvml.error_str(rc)));
+            }
+        }
+        Err(_) if clamped.core_offset_mhz == 0 => {}
+        Err(e) => return Err(e),
     }
 
-    let set_mem: unsafe extern "C" fn(NvmlDevice, c_int) -> NvmlReturn =
-        nvml.sym(c"nvmlDeviceSetMemClkVfOffset")?;
-    let rc = unsafe { set_mem(dev, clamped.mem_offset_mhz) };
-    if rc != NVML_SUCCESS {
-        return Err(format!("memory offset: {}", nvml.error_str(rc)));
+    match nvml.sym::<unsafe extern "C" fn(NvmlDevice, c_int) -> NvmlReturn>(c"nvmlDeviceSetMemClkVfOffset") {
+        Ok(set_mem) => {
+            let rc = unsafe { set_mem(dev, clamped.mem_offset_mhz) };
+            if rc != NVML_SUCCESS && !(rc == NVML_ERROR_NOT_SUPPORTED && clamped.mem_offset_mhz == 0) {
+                return Err(format!("memory offset: {}", nvml.error_str(rc)));
+            }
+        }
+        Err(_) if clamped.mem_offset_mhz == 0 => {}
+        Err(e) => return Err(e),
     }
 
     match (clamped.locked_core_min_mhz, clamped.locked_core_max_mhz) {
@@ -284,6 +346,28 @@ fn read_power_bounds_w(nvml: &Nvml, dev: NvmlDevice) -> Option<(u32, u32)> {
     }
 }
 
+fn read_default_power_w(nvml: &Nvml, dev: NvmlDevice) -> Option<u32> {
+    let f: unsafe extern "C" fn(NvmlDevice, *mut c_uint) -> NvmlReturn =
+        nvml.sym(c"nvmlDeviceGetPowerManagementDefaultLimit").ok()?;
+    let mut mw: c_uint = 0;
+    if unsafe { f(dev, &mut mw) } == NVML_SUCCESS && mw > 0 {
+        Some(mw / 1000)
+    } else {
+        None
+    }
+}
+
+fn read_current_power_w(nvml: &Nvml, dev: NvmlDevice) -> Option<u32> {
+    let f: unsafe extern "C" fn(NvmlDevice, *mut c_uint) -> NvmlReturn =
+        nvml.sym(c"nvmlDeviceGetPowerManagementLimit").ok()?;
+    let mut mw: c_uint = 0;
+    if unsafe { f(dev, &mut mw) } == NVML_SUCCESS && mw > 0 {
+        Some(mw / 1000)
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -309,5 +393,46 @@ mod tests {
         assert_eq!(clamped.locked_mem_min_mhz, None);
         assert_eq!(clamped.locked_mem_max_mhz, None);
         assert!(clamped.persistence);
+    }
+
+    #[test]
+    fn validates_partial_or_zero_clock_locks() {
+        let base = GpuTuning {
+            core_offset_mhz: 0,
+            mem_offset_mhz: 0,
+            power_w: 45,
+            locked_core_min_mhz: None,
+            locked_core_max_mhz: None,
+            locked_mem_min_mhz: None,
+            locked_mem_max_mhz: None,
+            persistence: false,
+        };
+        assert!(validate_tuning(&base).is_ok());
+        assert!(validate_tuning(&GpuTuning { locked_mem_min_mhz: Some(405), ..base.clone() }).is_err());
+        assert!(validate_tuning(&GpuTuning { locked_mem_max_mhz: Some(5000), ..base.clone() }).is_err());
+        assert!(validate_tuning(&GpuTuning {
+            locked_mem_min_mhz: Some(0),
+            locked_mem_max_mhz: Some(5000),
+            ..base.clone()
+        })
+        .is_err());
+        assert!(validate_tuning(&GpuTuning { locked_core_min_mhz: Some(210), ..base.clone() }).is_err());
+        assert!(validate_tuning(&GpuTuning {
+            locked_core_min_mhz: Some(210),
+            locked_core_max_mhz: Some(1800),
+            ..base
+        })
+        .is_ok());
+    }
+
+    #[test]
+    fn power_limit_plan_handles_locked_and_unknown_bounds() {
+        assert_eq!(decide_power_limit(45, 45, Some((45, 45)), Some(45), Some(45)), PowerLimitPlan::Skip);
+        assert!(matches!(
+            decide_power_limit(35, 45, Some((45, 45)), Some(45), Some(45)),
+            PowerLimitPlan::Reject(_)
+        ));
+        assert_eq!(decide_power_limit(35, 35, Some((25, 75)), Some(60), Some(60)), PowerLimitPlan::Apply(35));
+        assert_eq!(decide_power_limit(50, 50, None, None, None), PowerLimitPlan::Apply(50));
     }
 }
