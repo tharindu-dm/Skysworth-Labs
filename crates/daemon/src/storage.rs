@@ -1215,8 +1215,10 @@ mod tests {
         fs::write(&saved, "saved").unwrap();
         fs::write(dst.join("pc/stale.txt"), "stale").unwrap();
 
-        let agreed = MirrorReview { remove: 1, ..MirrorReview::default() };
-        mirror::run(&mirror_job(&src, &dst), Some(&agreed), &[]).unwrap();
+        let job = mirror_job(&src, &dst);
+        let Ok(mirror::Run::Review(agreed)) = mirror::run(&job, None, &[]) else { panic!("no review") };
+        assert_eq!(agreed.examples, ["pc/stale.txt"]);
+        mirror::run(&job, Some(&agreed), &[]).unwrap();
         assert!(saved.exists());
         assert!(!dst.join("pc/stale.txt").exists());
         let _ = fs::remove_dir_all(&root);

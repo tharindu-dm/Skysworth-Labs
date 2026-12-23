@@ -464,6 +464,9 @@ pub struct MirrorReview {
     pub replace: u64,
     /// A few of the files, relative to the target.
     pub examples: Vec<String>,
+    /// Stands for the exact files, all of them. Agreeing covers no others.
+    #[serde(default)]
+    pub plan: String,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

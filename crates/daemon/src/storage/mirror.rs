@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use skysworthlabs_common::{MirrorJob, MirrorReview};
 use std::collections::HashSet;
 use std::fs;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
@@ -34,7 +35,7 @@ pub(super) enum Run {
     Review(MirrorReview),
 }
 
-/// Mirrors once. `accept` is the review the person agreed to; a run that would go further asks again.
+/// Mirrors once. `accept` is the review the person agreed to; a run that would touch other files asks again.
 pub(super) fn run(
     job: &MirrorJob,
     accept: Option<&MirrorReview>,
@@ -62,7 +63,7 @@ pub(super) fn run(
     let plan = Plan::new(src, dst, job.delete_extra).map_err(|e| format!("mirror failed: {e}"))?;
     let owned = owner(dst).as_deref() == Some(job.id.as_str());
     if let Some(review) = plan.review(owned, job.last_run_epoch.is_some()) {
-        if !accept.is_some_and(|a| review.remove <= a.remove && review.replace <= a.replace) {
+        if accept != Some(&review) {
             return Ok(Run::Review(review));
         }
     }
@@ -106,6 +107,9 @@ impl Plan {
         if delete_extra && dst.is_dir() {
             plan.find_extra(dst, Path::new(""), &seen)?;
         }
+        // Folders are listed in any order, and the same files have to give the same review.
+        plan.extra.sort_unstable();
+        plan.replaced.sort_unstable();
         Ok(plan)
     }
 
@@ -171,9 +175,12 @@ impl Plan {
         // Mirrors from before the marker existed did put the files there that they now update.
         let strange = !owned && (remove > 0 || (replace > 0 && !ran_before));
         let most = remove > FEW && remove * 2 > self.present;
+        let mut plan = DefaultHasher::new();
+        (&self.extra, &self.replaced).hash(&mut plan);
         (strange || most).then(|| MirrorReview {
             remove,
             replace,
+            plan: format!("{:016x}", plan.finish()),
             examples: self
                 .extra
                 .iter()
@@ -298,6 +305,12 @@ mod tests {
         assert_eq!(now.remove, 2);
         assert!(root.join("dst/another.txt").exists());
         assert!(root.join("dst/album/photo.jpg").exists());
+
+        // As many files as before, but not the same ones.
+        fs::remove_file(root.join("dst/another.txt")).unwrap();
+        fs::rename(root.join("dst/album/photo.jpg"), root.join("dst/album/other.jpg")).unwrap();
+        assert!(matches!(run(&job, Some(&shown), &[]), Ok(Run::Review(_))));
+        assert_eq!(read(root.join("dst/album/other.jpg")), "only copy");
         let _ = fs::remove_dir_all(&root);
     }
 
