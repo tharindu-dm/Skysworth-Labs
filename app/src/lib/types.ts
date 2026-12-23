@@ -396,6 +396,8 @@ export interface MirrorReview {
   remove: number;
   replace: number;
   examples: string[];
+  /** Stands for the exact files; sent back unchanged. */
+  plan: string;
 }
 
 export type BackupSchedule = "manual" | "hourly" | "daily" | "weekly";

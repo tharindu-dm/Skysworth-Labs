@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { reviewAction, reviewRest } from "./storage";
 
-const review = (remove: number, replace: number, examples: string[] = []) => ({ remove, replace, examples });
+const review = (remove: number, replace: number, examples: string[] = []) => ({ remove, replace, examples, plan: "" });
 
 it("says exactly what agreeing to a review does", () => {
   expect(reviewAction(review(1, 0))).toBe("Remove 1 file");
