@@ -196,22 +196,12 @@ impl StorageManager {
 
     pub fn run_backup(&mut self, id: &str) -> Result<StorageView, String> {
         let mounts = self.read_mounts();
-        let idx = self.backups.iter().position(|b| b.id == id).ok_or("backup job not found")?;
-        let job = self.backups[idx].clone();
-        match execute_backup(&job, &mounts) {
-            Ok(snap) => {
-                let b = &mut self.backups[idx];
-                b.last_run_epoch = Some(snap.created_epoch);
-                b.last_status = format!("Backed up {} files", snap.file_count);
-                self.save()?;
-                Ok(self.read())
-            }
-            Err(e) => {
-                self.backups[idx].last_status = e.clone();
-                let _ = self.save();
-                Err(e)
-            }
-        }
+        let job = self.backups.iter_mut().find(|b| b.id == id).ok_or("backup job not found")?;
+        let ran = execute_backup(job, &mounts);
+        let outcome = record_backup(job, ran);
+        let saved = self.save();
+        outcome.and(saved)?;
+        Ok(self.read())
     }
 
     /// Restores into `destination`. Without one, into a new folder near the source, or into the
@@ -306,18 +296,10 @@ impl StorageManager {
             if !due || ensure_target_mounted(Path::new(&b.target), &mounts).is_err() {
                 continue;
             }
-            match execute_backup(b, &mounts) {
-                Ok(snap) => {
-                    b.last_run_epoch = Some(snap.created_epoch);
-                    b.last_status = format!("Backed up {} files", snap.file_count);
-                    changed = true;
-                }
-                Err(e) if b.last_status != e => {
-                    b.last_status = e;
-                    changed = true;
-                }
-                Err(_) => {}
-            }
+            let before = b.clone();
+            let ran = execute_backup(b, &mounts);
+            let _ = record_backup(b, ran);
+            changed |= *b != before;
         }
 
         if changed {
@@ -635,11 +617,11 @@ fn next_id(prefix: &str, existing: &[&str]) -> String {
 /// Notes on the job how its run went.
 fn record_mirror(job: &mut MirrorJob, ran: Result<mirror::Run, String>) -> Result<(), String> {
     match ran {
-        Ok(mirror::Run::Done { copied, deleted }) => {
+        Ok(mirror::Run::Done { copied, deleted, unread }) => {
             job.last_run_epoch = Some(now_epoch());
             job.files_copied = copied;
             job.files_deleted = deleted;
-            job.last_status = format!("Synced ({copied} copied, {deleted} removed)");
+            job.last_status = format!("Synced ({copied} copied, {deleted} removed){}", unread_note(&unread));
             job.review = None;
             Ok(())
         }
@@ -658,7 +640,32 @@ fn record_mirror(job: &mut MirrorJob, ran: Result<mirror::Run, String>) -> Resul
     }
 }
 
-fn execute_backup(job: &BackupJob, mounts: &[MountEntry]) -> Result<BackupSnapshot, String> {
+/// Notes on the job how its run went.
+fn record_backup(job: &mut BackupJob, ran: Result<Taken, String>) -> Result<(), String> {
+    match ran {
+        Ok(taken) => {
+            job.last_run_epoch = Some(taken.epoch);
+            job.last_status = format!("Backed up {} files{}", taken.files, unread_note(&taken.unread));
+            Ok(())
+        }
+        Err(e) => {
+            job.last_status.clone_from(&e);
+            Err(e)
+        }
+    }
+}
+
+/// Says which files a run had to leave out, naming the first few.
+fn unread_note(unread: &[PathBuf]) -> String {
+    if unread.is_empty() {
+        return String::new();
+    }
+    let names: Vec<_> = unread.iter().take(3).map(|path| path.to_string_lossy()).collect();
+    let more = if unread.len() > names.len() { ", …" } else { "" };
+    format!("; {} could not be read: {}{more}", unread.len(), names.join(", "))
+}
+
+fn execute_backup(job: &BackupJob, mounts: &[MountEntry]) -> Result<Taken, String> {
     let src = Path::new(&job.source);
     let target_root = Path::new(&job.target);
     if !src.is_dir() {
@@ -670,27 +677,19 @@ fn execute_backup(job: &BackupJob, mounts: &[MountEntry]) -> Result<BackupSnapsh
     let created_epoch = now_epoch();
     let job_dir = target_root.join(SNAPSHOT_ROOT).join(&job.id);
     let earlier = target_root.join(EARLIER_SNAPSHOT_ROOT).join(&job.id);
-    let (snap_id, snap_dir) = new_snapshot_dir(&job_dir, &earlier, created_epoch)
+    let snap_dir = new_snapshot_dir(&job_dir, &earlier, created_epoch)
         .map_err(|e| format!("could not create snapshot dir: {e}"))?;
     let written = write_snapshot(job, src, &snap_dir, created_epoch);
     if written.is_err() {
         // Only the folder made above; without a manifest it would never be listed.
         let _ = fs::remove_dir_all(&snap_dir);
     }
-    let (file_count, total_bytes) = written?;
-
-    Ok(BackupSnapshot {
-        id: snap_id,
-        created_epoch,
-        file_count,
-        total_bytes,
-        path: snap_dir.to_string_lossy().into_owned(),
-    })
+    written
 }
 
 /// Makes a folder that did not exist before, named after the time. Names already taken
 /// in `earlier` are skipped too, so one name never means two snapshots.
-fn new_snapshot_dir(job_dir: &Path, earlier: &Path, epoch: u64) -> io::Result<(String, PathBuf)> {
+fn new_snapshot_dir(job_dir: &Path, earlier: &Path, epoch: u64) -> io::Result<PathBuf> {
     job_dir.parent().map_or(Ok(()), refuse_link)?;
     refuse_link(job_dir)?;
     fs::create_dir_all(job_dir)?;
@@ -702,7 +701,7 @@ fn new_snapshot_dir(job_dir: &Path, earlier: &Path, epoch: u64) -> io::Result<(S
             continue;
         }
         match DirBuilder::new().mode(0o700).create(&dir) {
-            Ok(()) => return Ok((id, dir)),
+            Ok(()) => return Ok(dir),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => id = format!("{epoch}-{n}"),
             Err(e) => return Err(e),
         }
@@ -710,52 +709,73 @@ fn new_snapshot_dir(job_dir: &Path, earlier: &Path, epoch: u64) -> io::Result<(S
     unreachable!("the range of suffixes does not end")
 }
 
-fn write_snapshot(
-    job: &BackupJob,
-    src: &Path,
-    snap_dir: &Path,
-    created_epoch: u64,
-) -> Result<(u64, u64), String> {
-    let files_dir = snap_dir.join("files");
-    let mut file_count = 0u64;
-    let mut total_bytes = 0u64;
-    backup_tree(src, &files_dir, &mut file_count, &mut total_bytes)
-        .map_err(|e| format!("backup failed: {e}"))?;
+fn write_snapshot(job: &BackupJob, src: &Path, snap_dir: &Path, epoch: u64) -> Result<Taken, String> {
+    let mut taken = Taken { epoch, files: 0, bytes: 0, unread: Vec::new() };
+    taken.tree(src, &snap_dir.join("files"), Path::new("")).map_err(|e| format!("backup failed: {e}"))?;
+    if !src.is_dir() {
+        return Err("the source folder went away during the backup".into());
+    }
+    if taken.unread.len() as u64 > taken.files {
+        return Err(format!("most of the source could not be read{}", unread_note(&taken.unread)));
+    }
 
     let manifest = SnapshotManifest {
         job_id: job.id.clone(),
         job_name: job.name.clone(),
         source: job.source.clone(),
-        created_epoch,
-        file_count,
-        total_bytes,
+        created_epoch: epoch,
+        file_count: taken.files,
+        total_bytes: taken.bytes,
     };
     let manifest_bytes =
         serde_json::to_vec_pretty(&manifest).map_err(|e| format!("manifest encode error: {e}"))?;
-    fs::write(snap_dir.join("manifest.json"), manifest_bytes)
+    write_whole(&snap_dir.join("manifest.json"), &manifest_bytes)
         .map_err(|e| format!("could not write snapshot manifest: {e}"))?;
-    Ok((file_count, total_bytes))
+    Ok(taken)
 }
 
-fn backup_tree(src: &Path, dst: &Path, count: &mut u64, bytes: &mut u64) -> io::Result<()> {
-    copy_folder(src, dst)?;
-    for entry in fs::read_dir(src)? {
-        let entry = entry?;
-        let ftype = entry.file_type()?;
-        if ftype.is_symlink() {
-            continue;
+/// What one snapshot holds.
+struct Taken {
+    epoch: u64,
+    files: u64,
+    bytes: u64,
+    /// Files and folders left out, relative to the source.
+    unread: Vec<PathBuf>,
+}
+
+impl Taken {
+    /// Copies the folder `rel` of `src`.
+    fn tree(&mut self, src: &Path, dst: &Path, rel: &Path) -> io::Result<()> {
+        let entries = match fs::read_dir(src.join(rel)) {
+            Ok(entries) => entries,
+            Err(e) if rel.as_os_str().is_empty() => return Err(e),
+            Err(_) => {
+                self.unread.push(rel.into());
+                return Ok(());
+            }
+        };
+        copy_folder(&src.join(rel), &dst.join(rel))?;
+        for entry in entries {
+            let Ok((entry, kind)) = entry.and_then(|e| e.file_type().map(|kind| (e, kind))) else {
+                self.unread.push(rel.into());
+                break;
+            };
+            let rel = rel.join(entry.file_name());
+            if kind.is_dir() {
+                self.tree(src, dst, &rel)?;
+            } else if kind.is_file() {
+                match copy_readable(&entry.path(), &dst.join(&rel))? {
+                    Copied::Bytes(bytes) => {
+                        self.files += 1;
+                        self.bytes += bytes;
+                    }
+                    Copied::Gone => {}
+                    Copied::Unreadable => self.unread.push(rel),
+                }
+            }
         }
-        let path = entry.path();
-        let target = dst.join(entry.file_name());
-        if ftype.is_dir() {
-            backup_tree(&path, &target, count, bytes)?;
-        } else if ftype.is_file() {
-            let copied = copy_file_atomic(&path, &target)?;
-            *count += 1;
-            *bytes += copied;
-        }
+        Ok(())
     }
-    Ok(())
 }
 
 /// One restore in progress.
@@ -959,6 +979,33 @@ fn copy_file_atomic(src: &Path, dst: &Path) -> io::Result<u64> {
     })
 }
 
+enum Copied {
+    Bytes(u64),
+    /// Deleted since the folder was listed.
+    Gone,
+    Unreadable,
+}
+
+/// Copies a file, telling trouble with this one source file from trouble with the target, which is
+/// an error because it would hit every other file too.
+fn copy_readable(src: &Path, dst: &Path) -> io::Result<Copied> {
+    let failed = match copy_file_atomic(src, dst) {
+        Ok(bytes) => return Ok(Copied::Bytes(bytes)),
+        Err(e) => e,
+    };
+    match File::open(src) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Copied::Gone),
+        Err(_) => Ok(Copied::Unreadable),
+        // A bad spot on either drive gives the same error, so see if the source reads by itself.
+        Ok(file)
+            if failed.raw_os_error() == Some(libc::EIO) && io::copy(&mut &file, &mut io::sink()).is_err() =>
+        {
+            Ok(Copied::Unreadable)
+        }
+        Ok(_) => Err(failed),
+    }
+}
+
 /// Makes the folder `dst` with the permissions of `src`, unless it is there already. It stays open
 /// to its owner, or the next run could not update it.
 fn copy_folder(src: &Path, dst: &Path) -> io::Result<()> {
@@ -967,9 +1014,10 @@ fn copy_folder(src: &Path, dst: &Path) -> io::Result<()> {
         return Ok(());
     }
     DirBuilder::new().mode(0o700).recursive(true).create(dst)?;
-    let mode = fs::metadata(src)?.permissions().mode();
-    // As with files: some file systems refuse this.
-    let _ = fs::set_permissions(dst, Permissions::from_mode(mode | 0o700));
+    // As with files: some file systems refuse this, and it then stays private.
+    if let Ok(meta) = fs::metadata(src) {
+        let _ = fs::set_permissions(dst, Permissions::from_mode(meta.permissions().mode() | 0o700));
+    }
     Ok(())
 }
 
@@ -1291,8 +1339,8 @@ mod tests {
         let old = age(&src.join("photo.jpg"));
         let job = mirror_job(&src, &dst);
 
-        assert_eq!(mirror::run(&job, None, &[]), Ok(mirror::Run::Done { copied: 1, deleted: 0 }));
-        assert_eq!(mirror::run(&job, None, &[]), Ok(mirror::Run::Done { copied: 0, deleted: 0 }));
+        assert_eq!(mirror::run(&job, None, &[]), Ok(mirror::done(1, 0)));
+        assert_eq!(mirror::run(&job, None, &[]), Ok(mirror::done(0, 0)));
         let copied = fs::metadata(dst.join("photo.jpg")).unwrap().modified().unwrap();
         assert_eq!(secs(copied), secs(old));
         let _ = fs::remove_dir_all(&root);
@@ -1405,7 +1453,10 @@ mod tests {
 
         let kept = beside_docs(&dst, "replaced");
         assert_eq!(kept.len(), 1);
-        assert_eq!(mirror::run(&mirror, None, &[]), Ok(mirror::Run::Done { copied: 0, deleted: 0 }));
+        assert_eq!(
+            mirror::run(&mirror, None, &[]),
+            Ok(mirror::Run::Done { copied: 0, deleted: 0, unread: Vec::new() })
+        );
         assert_eq!(fs::read_to_string(kept[0].join("notes.txt")).unwrap(), "edited");
         let _ = fs::remove_dir_all(&root);
     }
@@ -1547,7 +1598,7 @@ mod tests {
 
         set_mode(&src.join("locked"), 0o755);
         fs::write(src.join("locked/b"), "b").unwrap();
-        assert_eq!(mirror::run(&job, None, &[]), Ok(mirror::Run::Done { copied: 1, deleted: 0 }));
+        assert_eq!(mirror::run(&job, None, &[]), Ok(mirror::done(1, 0)));
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -1613,6 +1664,53 @@ mod tests {
         std::os::unix::fs::symlink(&real, root.join("link")).unwrap();
         mirror::run(&mirror_job(&src, &root.join("link")), None, &[]).unwrap();
         assert!(real.join("a.txt").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn files_that_cannot_be_read_are_reported_not_fatal() {
+        let root = tmp_dir("unreadable");
+        let (src, drive) = (root.join("docs"), root.join("drive"));
+        fs::create_dir_all(src.join("locked")).unwrap();
+        fs::create_dir_all(&drive).unwrap();
+        for name in ["a.txt", "b.txt", "c.txt"] {
+            fs::write(src.join(name), "readable").unwrap();
+        }
+        fs::write(src.join("secret.txt"), "s").unwrap();
+        fs::write(src.join("locked/in.txt"), "i").unwrap();
+        let job = mirror_job(&src, &root.join("mirror"));
+        mirror::run(&job, None, &[]).unwrap();
+
+        fs::write(src.join("secret.txt"), "changed").unwrap();
+        set_mode(&src.join("secret.txt"), 0o000);
+        set_mode(&src.join("locked"), 0o000);
+        if File::open(src.join("secret.txt")).is_ok() {
+            return; // Root reads everything.
+        }
+        let mut mgr = manager(&root);
+        let view = mgr.add_backup("n".into(), text(&src), text(&drive), BackupSchedule::Manual).unwrap();
+        let id = view.backups[0].id.clone();
+        let view = mgr.run_backup(&id).unwrap();
+        assert_eq!(view.backups[0].snapshots[0].file_count, 3);
+        let status = &view.backups[0].last_status;
+        assert!(status.contains("2 could not be read"), "{status}");
+        assert!(status.contains("secret.txt") && status.contains("locked"), "{status}");
+
+        // The mirror's copies of them are not mistaken for files the source no longer has.
+        mgr.mirrors.push(job);
+        let view = mgr.run_mirror("mirror-1", None).unwrap();
+        let status = &view.mirrors[0].last_status;
+        assert!(status.contains("2 could not be read"), "{status}");
+        assert_eq!(view.mirrors[0].files_deleted, 0);
+        assert_eq!(fs::read_to_string(root.join("mirror/secret.txt")).unwrap(), "s");
+        assert!(root.join("mirror/locked/in.txt").exists());
+
+        // A snapshot that would miss most of the source is a failure, not a backup.
+        fs::remove_file(src.join("a.txt")).unwrap();
+        fs::remove_file(src.join("b.txt")).unwrap();
+        assert!(mgr.run_backup(&id).unwrap_err().contains("most of the source"));
+        assert_eq!(mgr.read().backups[0].snapshots.len(), 1);
+        set_mode(&src.join("locked"), 0o700);
         let _ = fs::remove_dir_all(&root);
     }
 
