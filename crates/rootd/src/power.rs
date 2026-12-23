@@ -18,12 +18,19 @@ struct Limits {
     short: Option<u64>,
 }
 
-const COOL: Limits = Limits { long: COOL_LONG_UW, short: Some(COOL_SHORT_UW) };
+/// The cool limits for a processor that had `original`: lower where that is lower, never higher.
+fn cooler(original: Limits) -> Limits {
+    Limits {
+        long: original.long.min(COOL_LONG_UW),
+        short: original.short.map(|short| short.min(COOL_SHORT_UW)),
+    }
+}
 
 pub struct Power {
     sys: PathBuf,
     run: PathBuf,
-    cool: bool,
+    /// The limits to keep while Cool is on.
+    cool: Option<Limits>,
     max: bool,
 }
 
@@ -33,7 +40,7 @@ fn context(path: &Path, e: io::Error) -> io::Error {
 
 impl Power {
     pub fn new(sys: PathBuf, run: PathBuf) -> Self {
-        Self { sys, run, cool: false, max: false }
+        Self { sys, run, cool: None, max: false }
     }
 
     pub fn set_fan(&mut self, mode: FanMode) -> io::Result<()> {
@@ -63,42 +70,62 @@ impl Power {
             return self.restore_limits().map(drop);
         }
         let saved = self.run.join(SAVED);
-        if !saved.exists() {
+        let original = if saved.exists() {
+            serde_json::from_slice(&fs::read(&saved).map_err(|e| context(&saved, e))?)?
+        } else {
+            let now = self.limits()?;
+            if now.long <= COOL_LONG_UW {
+                let why = format!(
+                    "the power limit is already {} W, so there is nothing to lower",
+                    now.long / 1_000_000
+                );
+                return Err(io::Error::new(io::ErrorKind::Unsupported, why));
+            }
             // Written whole or not at all: a half file could not be restored from.
             let part = saved.with_extension("part");
-            let originals = serde_json::to_vec(&self.limits()?)?;
+            let originals = serde_json::to_vec(&now)?;
             fs::write(&part, originals)
                 .and_then(|()| fs::rename(&part, &saved))
                 .map_err(|e| context(&saved, e))?;
-        }
-        if let Err(e) = self.write_limits(COOL) {
+            now
+        };
+        let target = cooler(original);
+        if let Err(e) = self.lower_to(target) {
             let _ = self.restore_limits();
             return Err(e);
         }
-        self.cool = true;
+        self.cool = Some(target);
+        Ok(())
+    }
+
+    pub fn is_cool(&self) -> bool {
+        self.cool.is_some() && self.has_saved_limits()
+    }
+
+    /// Lowers what is above `target`, and checks that the processor took it.
+    fn lower_to(&self, target: Limits) -> io::Result<()> {
+        let above = |now: Limits| {
+            now.long > target.long || now.short.zip(target.short).is_some_and(|(now, want)| now > want)
+        };
+        let now = self.limits()?;
+        if !above(now) {
+            return Ok(());
+        }
+        self.write_limits(Limits {
+            long: now.long.min(target.long),
+            short: now.short.zip(target.short).map(|(now, want)| now.min(want)),
+        })?;
+        if above(self.limits()?) {
+            return Err(io::Error::other("the processor did not accept the lower power limit"));
+        }
         Ok(())
     }
 
     /// Writes the chosen settings again where the firmware or another program changed them.
     pub fn reassert(&mut self) -> io::Result<()> {
         // Another run restored the limits and removed the originals: leave them so.
-        self.cool = self.cool && self.has_saved_limits();
-        let limits = if self.cool {
-            self.limits().and_then(|now| {
-                let short_matches = match (now.short, COOL.short) {
-                    (Some(cur), Some(want)) => cur == want,
-                    (None, _) => true,
-                    (Some(_), None) => true,
-                };
-                if now.long == COOL.long && short_matches {
-                    Ok(())
-                } else {
-                    self.write_limits(COOL)
-                }
-            })
-        } else {
-            Ok(())
-        };
+        self.cool = self.cool.filter(|_| self.has_saved_limits());
+        let limits = self.cool.map_or(Ok(()), |target| self.lower_to(target));
         // The same goes for fans that were handed back.
         self.max = self.max && self.run.join(FANS_SET).exists();
         let fan = if self.max { self.write_max() } else { Ok(()) };
@@ -135,7 +162,7 @@ impl Power {
 
     /// Puts saved limits back. Returns whether any were saved.
     pub fn restore_limits(&mut self) -> io::Result<bool> {
-        self.cool = false;
+        self.cool = None;
         let saved = self.run.join(SAVED);
         let bytes = match fs::read(&saved) {
             Ok(bytes) => bytes,

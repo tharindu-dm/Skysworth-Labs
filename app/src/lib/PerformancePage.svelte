@@ -35,7 +35,7 @@
     };
   });
 
-  const modes = $derived(modeOptions(now?.root ?? null));
+  const modes = $derived(modeOptions(now?.root ?? null, now?.cool_blocked ?? null));
   const fans = $derived(fanOptions(now?.root ?? null, now?.fan_control ?? false, chassis, now?.fan_max ?? true));
 </script>
 

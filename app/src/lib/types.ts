@@ -76,6 +76,8 @@ export interface Performance {
   mode: PerfMode | null;
   power_profile?: string | null;
   limit_w: number | null;
+  /** Why Cool has nothing to lower here. */
+  cool_blocked: string | null;
   /** Why changes that need the root service cannot be made. */
   root: string | null;
 }

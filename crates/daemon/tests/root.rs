@@ -47,7 +47,7 @@ fn service(root: PathBuf) -> Service<FakeDevice> {
 fn reports_a_running_root_service() {
     let (socket, served) = answering("{\"status\":{\"version\":\"9.9.9\",\"protocol\":1}}\n");
     let reply = service(socket).handle(Command::RootStatus);
-    assert_eq!(reply, Response::Root(RootStatus { version: "9.9.9".into(), protocol: 1 }));
+    assert_eq!(reply, Response::Root(RootStatus { version: "9.9.9".into(), protocol: 1, cool: None }));
     assert_eq!(served.join().unwrap(), "{\"v\":1,\"cmd\":\"status\"}\n");
 }
 

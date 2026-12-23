@@ -20,14 +20,14 @@ export interface Option<Id extends string> {
   disabled: boolean;
 }
 
-/** `root` is why the root service cannot be used, or null when it can. */
-export function modeOptions(root: string | null): Option<PerfMode>[] {
+/** `root` is why the root service cannot be used, `coolBlocked` why Cool would do nothing; null when neither. */
+export function modeOptions(root: string | null, coolBlocked: string | null = null): Option<PerfMode>[] {
   return [
     {
       id: "cool",
       label: "Cool",
-      about: "Limits the processor to 25 W for lower temperatures and quieter fans.",
-      disabled: root !== null,
+      about: coolBlocked ?? "Limits the processor to 25 W for lower temperatures and quieter fans.",
+      disabled: root !== null || coolBlocked !== null,
     },
     { id: "powersave", label: "Powersave", about: "The system's power-saver profile for quiet, low-draw operation.", disabled: false },
     { id: "balanced", label: "Balanced", about: "The system's balanced power profile.", disabled: false },
