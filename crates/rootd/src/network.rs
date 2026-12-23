@@ -472,7 +472,29 @@ impl Network {
     fn load(&self) -> Result<Saved, String> {
         let path = self.run.join(SAVED);
         let bytes = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))
+        Ok(serde_json::from_slice(&bytes).unwrap_or_else(|e| {
+            eprintln!("network: {}: {e}; going by the system's defaults", path.display());
+            self.guess()
+        }))
+    }
+
+    /// For when the noted values are lost: where a link still has ours, what new links get.
+    fn guess(&self) -> Saved {
+        let links = fs::read_dir(self.sys.join("class/net")).into_iter().flatten().flatten();
+        let names = links.filter_map(|link| link.file_name().into_string().ok());
+        let mut saved = Saved::default();
+        for name in names.filter(|name| self.kind(name).is_some()) {
+            for (setting, ours) in SETTINGS {
+                let key = format!("{name}/{setting}");
+                let read = |key: &str| fs::read_to_string(self.sysctl(key)).ok();
+                if read(&key).is_some_and(|now| now.trim() == ours) {
+                    if let Some(value) = read(&format!("default/{setting}")) {
+                        saved.sysctls.insert(key, value.trim().into());
+                    }
+                }
+            }
+        }
+        saved
     }
 
     fn save(&self, saved: &Saved) -> Result<(), String> {

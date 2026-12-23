@@ -361,6 +361,33 @@ fn turning_off_puts_everything_back_once() {
     assert!(machine.changes().is_empty());
 }
 
+/// A service that cannot clean up does not start either, and stays down until a reboot.
+#[test]
+fn a_damaged_note_of_the_old_settings_does_not_block_the_cleanup() {
+    for damaged in ["", "{\"sysctls\":{\"eno1/rp_f", "[]"] {
+        let machine = Machine::new();
+        machine.dir("proc/sys/net/ipv4/conf/default");
+        for setting in SYSCTLS {
+            fs::write(machine.sysctl("default", setting), "0\n").unwrap();
+        }
+        machine.network().set(config(&[])).unwrap();
+        assert_eq!(machine.read_sysctl("eno1", "rp_filter"), "2");
+        // Someone chose another value since; that one is not ours to change.
+        fs::write(machine.sysctl("wlan0", "arp_announce"), "1\n").unwrap();
+        fs::write(machine.root.join("run/network.json"), damaged).unwrap();
+
+        machine.network().teardown().unwrap();
+        assert!(machine.table().is_empty());
+        for link in ["eno1", "wlan0"] {
+            for setting in &SYSCTLS[..3] {
+                assert_eq!(machine.read_sysctl(link, setting), "0", "{link} {setting}");
+            }
+        }
+        assert_eq!(machine.read_sysctl("wlan0", "arp_announce"), "1");
+        machine.network().set(config(&[])).unwrap();
+    }
+}
+
 #[test]
 fn a_disabled_config_turns_it_off() {
     let machine = Machine::new();
