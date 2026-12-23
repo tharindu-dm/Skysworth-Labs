@@ -250,7 +250,7 @@ impl StorageManager {
                 .map_err(|e| format!("could not create a folder to restore into: {e}"))?;
         }
         let mut restore = Restore { dest: dest.clone(), overwrite, files: 0, replaced: 0, kept: None };
-        let done = restore.tree(&files_dir, Path::new(""));
+        let done = fs::create_dir_all(&dest).and_then(|()| restore.tree(&files_dir, Path::new("")));
         let kept = match &restore.kept {
             Some(kept) => format!("; {} replaced files are kept in {}", restore.replaced, kept.display()),
             None => String::new(),
@@ -691,6 +691,8 @@ fn execute_backup(job: &BackupJob, mounts: &[MountEntry]) -> Result<BackupSnapsh
 /// Makes a folder that did not exist before, named after the time. Names already taken
 /// in `earlier` are skipped too, so one name never means two snapshots.
 fn new_snapshot_dir(job_dir: &Path, earlier: &Path, epoch: u64) -> io::Result<(String, PathBuf)> {
+    job_dir.parent().map_or(Ok(()), refuse_link)?;
+    refuse_link(job_dir)?;
     fs::create_dir_all(job_dir)?;
     let mut id = epoch.to_string();
     for n in 2.. {
@@ -769,12 +771,12 @@ struct Restore {
 impl Restore {
     /// Restores `src`, the snapshot's copy of the folder `rel`.
     fn tree(&mut self, src: &Path, rel: &Path) -> io::Result<()> {
-        copy_folder(src, &self.dest.join(rel))?;
         for entry in fs::read_dir(src)? {
             let entry = entry?;
             let ftype = entry.file_type()?;
             let rel = rel.join(entry.file_name());
             if ftype.is_dir() {
+                copy_folder(&entry.path(), &self.dest.join(&rel))?;
                 self.tree(&entry.path(), &rel)?;
             } else if ftype.is_file() {
                 self.file(&entry.path(), &rel)?;
@@ -960,6 +962,7 @@ fn copy_file_atomic(src: &Path, dst: &Path) -> io::Result<u64> {
 /// Makes the folder `dst` with the permissions of `src`, unless it is there already. It stays open
 /// to its owner, or the next run could not update it.
 fn copy_folder(src: &Path, dst: &Path) -> io::Result<()> {
+    refuse_link(dst)?;
     if dst.is_dir() {
         return Ok(());
     }
@@ -967,6 +970,15 @@ fn copy_folder(src: &Path, dst: &Path) -> io::Result<()> {
     let mode = fs::metadata(src)?.permissions().mode();
     // As with files: some file systems refuse this.
     let _ = fs::set_permissions(dst, Permissions::from_mode(mode | 0o700));
+    Ok(())
+}
+
+/// Below the folders the person chose, a link would lead writes to a place they did not.
+fn refuse_link(path: &Path) -> io::Result<()> {
+    if fs::symlink_metadata(path).is_ok_and(|there| there.is_symlink()) {
+        let why = format!("{} is a link to another place, so nothing was written there", path.display());
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, why));
+    }
     Ok(())
 }
 
@@ -1536,6 +1548,71 @@ mod tests {
         set_mode(&src.join("locked"), 0o755);
         fs::write(src.join("locked/b"), "b").unwrap();
         assert_eq!(mirror::run(&job, None, &[]), Ok(mirror::Run::Done { copied: 1, deleted: 0 }));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn nothing_is_written_through_links() {
+        use std::os::unix::fs::symlink;
+        let root = tmp_dir("links");
+        let (src, outside) = (root.join("docs"), root.join("outside"));
+        fs::create_dir_all(src.join("sub")).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(src.join("a.txt"), "a").unwrap();
+        fs::write(src.join("sub/b.txt"), "b").unwrap();
+        fs::write(outside.join("mine"), "mine").unwrap();
+        let untouched = || {
+            assert_eq!(fs::read_dir(&outside).unwrap().count(), 1);
+            assert_eq!(fs::read_to_string(outside.join("mine")).unwrap(), "mine");
+        };
+
+        // A folder of the mirror is a link: refused before anything is copied.
+        let dst = root.join("dst");
+        fs::create_dir_all(&dst).unwrap();
+        symlink(&outside, dst.join("sub")).unwrap();
+        let refused = mirror::run(&mirror_job(&src, &dst), None, &[]).unwrap_err();
+        assert!(refused.contains("is a link"), "{refused}");
+        assert!(!dst.join("a.txt").exists());
+        untouched();
+
+        // So is the name a copy is written under first. Only the link itself goes.
+        fs::remove_file(dst.join("sub")).unwrap();
+        symlink(outside.join("mine"), dst.join("a.txt.skysworthlabs-tmp")).unwrap();
+        copy_file_atomic(&src.join("a.txt"), &dst.join("a.txt")).unwrap();
+        symlink(outside.join("mine"), dst.join("whole.tmp")).unwrap();
+        write_whole(&dst.join("whole.json"), b"{}").unwrap();
+        untouched();
+
+        // A drive whose backup folder leads elsewhere.
+        let drive = root.join("drive");
+        fs::create_dir_all(&drive).unwrap();
+        symlink(&outside, drive.join(SNAPSHOT_ROOT)).unwrap();
+        let mut mgr = manager(&root);
+        let view = mgr.add_backup("n".into(), text(&src), text(&drive), BackupSchedule::Manual).unwrap();
+        let job = view.backups[0].id.clone();
+        assert!(mgr.run_backup(&job).unwrap_err().contains("is a link"));
+        untouched();
+
+        // A folder that became a link since the snapshot.
+        fs::remove_file(drive.join(SNAPSHOT_ROOT)).unwrap();
+        let snap = mgr.run_backup(&job).unwrap().backups[0].snapshots[0].id.clone();
+        fs::remove_dir_all(src.join("sub")).unwrap();
+        symlink(&outside, src.join("sub")).unwrap();
+        assert!(mgr.restore_backup(&job, &snap, None, true).unwrap_err().contains("is a link"));
+        untouched();
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_chosen_target_itself_may_be_a_link() {
+        let root = tmp_dir("target-link");
+        let (src, real) = (root.join("src"), root.join("real"));
+        fs::create_dir_all(&src).unwrap();
+        fs::create_dir_all(&real).unwrap();
+        fs::write(src.join("a.txt"), "a").unwrap();
+        std::os::unix::fs::symlink(&real, root.join("link")).unwrap();
+        mirror::run(&mirror_job(&src, &root.join("link")), None, &[]).unwrap();
+        assert!(real.join("a.txt").exists());
         let _ = fs::remove_dir_all(&root);
     }
 

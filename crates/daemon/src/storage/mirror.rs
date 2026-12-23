@@ -2,7 +2,7 @@
 //! the mirror did not put in the target are not touched before the person has agreed to it.
 use super::{
     check_prunable, check_separate, copy_file_atomic, copy_folder, ensure_target_mounted, is_from_restore,
-    write_whole, MountEntry, EARLIER_SNAPSHOT_ROOT, SNAPSHOT_ROOT,
+    refuse_link, write_whole, MountEntry, EARLIER_SNAPSHOT_ROOT, SNAPSHOT_ROOT,
 };
 use serde::{Deserialize, Serialize};
 use skysworthlabs_common::{MirrorJob, MirrorReview};
@@ -70,7 +70,10 @@ pub(super) fn run(
         }
     }
 
-    copy_folder(src, dst).map_err(|e| format!("could not create target folder: {e}"))?;
+    // The target itself may be a link: the person chose it.
+    if !dst.is_dir() {
+        copy_folder(src, dst).map_err(|e| format!("could not create target folder: {e}"))?;
+    }
     let (copied, deleted) = plan.apply(src, dst)?;
 
     // Only now: until a first run is complete, there are files the person was asked about.
@@ -144,10 +147,11 @@ impl Plan {
             }
             seen.insert(rel.clone());
             if kind.is_dir() {
+                refuse_link(&dst.join(&rel))?;
                 self.folders.push(rel.clone());
                 self.compare(src, dst, &rel, seen)?;
             } else if kind.is_file() {
-                match fs::metadata(dst.join(&rel)) {
+                match fs::symlink_metadata(dst.join(&rel)) {
                     Ok(there) if looks_same(&entry.metadata()?, &there) => {}
                     Ok(_) => self.replaced.push(rel),
                     Err(_) => self.new.push(rel),
