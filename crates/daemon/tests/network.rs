@@ -1,10 +1,11 @@
 //! Network choices kept by the user service and handed to a pretend root service.
+mod common;
+
 use skysworthlabs_common::root::{
     AppRule, AppUsage, Link, NetConfig, NetState, RootCommand, RootRequest, RootResponse,
 };
 use skysworthlabs_common::{Command, NetworkView, Response};
-use skysworthlabs_daemon::network::Center;
-use skysworthlabs_daemon::Service;
+use skysworthlabs_daemon::hub::{Hub, Setup};
 use skysworthlabs_hidpp::fake::FakeDevice;
 use std::collections::BTreeMap;
 use std::fs;
@@ -80,9 +81,8 @@ impl Machine {
         socket
     }
 
-    fn service(&self, socket: PathBuf) -> Service<FakeDevice> {
-        let center = Center::new(self.dir.join("config/network.json"), socket, vec![self.dir.join("share")]);
-        Service::new(self.dir.join("backups"), Box::new(|| Ok(None))).with_network(center)
+    fn service(&self, socket: PathBuf) -> Hub<FakeDevice> {
+        Hub::new(Setup { root: socket, ..common::setup(&self.dir) })
     }
 
     fn sent(&self) -> Vec<NetConfig> {
@@ -90,7 +90,7 @@ impl Machine {
     }
 }
 
-fn view(service: &mut Service<FakeDevice>, command: Command) -> NetworkView {
+fn view(service: &Hub<FakeDevice>, command: Command) -> NetworkView {
     match service.handle(command) {
         Response::Network(view) => view,
         other => panic!("{other:?}"),
@@ -109,37 +109,37 @@ fn set(id: &str, link: Link, blocked: bool) -> Command {
 fn choices_are_sent_and_kept() {
     let machine = Machine::new();
     let socket = machine.serve();
-    let mut service = machine.service(socket.clone());
-    view(&mut service, Command::SetCenter { enabled: true });
-    view(&mut service, Command::SetOtherApps { link: Link::Wifi });
-    view(&mut service, set("zen", Link::Ethernet, false));
+    let service = machine.service(socket.clone());
+    view(&service, Command::SetCenter { enabled: true });
+    view(&service, Command::SetOtherApps { link: Link::Wifi });
+    view(&service, set("zen", Link::Ethernet, false));
     let expected = NetConfig {
         enabled: true,
         other: Link::Wifi,
         apps: BTreeMap::from([("zen".into(), rule(Link::Ethernet, false))]),
     };
     assert_eq!(machine.sent().last(), Some(&expected));
-    let mut restarted = machine.service(socket);
-    assert_eq!(view(&mut restarted, Command::Network).config, expected);
+    let restarted = machine.service(socket);
+    assert_eq!(view(&restarted, Command::Network).config, expected);
 }
 
 #[test]
 fn a_rule_that_says_nothing_is_dropped() {
     let machine = Machine::new();
-    let mut service = machine.service(machine.serve());
-    view(&mut service, set("zen", Link::Auto, true));
-    assert_eq!(view(&mut service, Command::Network).config.apps.len(), 1);
-    let after = view(&mut service, set("zen", Link::Auto, false));
+    let service = machine.service(machine.serve());
+    view(&service, set("zen", Link::Auto, true));
+    assert_eq!(view(&service, Command::Network).config.apps.len(), 1);
+    let after = view(&service, set("zen", Link::Auto, false));
     assert!(after.config.apps.is_empty());
 }
 
 #[test]
 fn bad_and_too_many_rules_are_refused() {
     let machine = Machine::new();
-    let mut service = machine.service(machine.serve());
+    let service = machine.service(machine.serve());
     assert!(matches!(service.handle(set("", Link::Wifi, false)), Response::Error(_)));
     for i in 0..200 {
-        view(&mut service, set(&format!("app{i}"), Link::Wifi, false));
+        view(&service, set(&format!("app{i}"), Link::Wifi, false));
     }
     assert!(matches!(service.handle(set("one-more", Link::Wifi, false)), Response::Error(_)));
 }
@@ -147,18 +147,18 @@ fn bad_and_too_many_rules_are_refused() {
 #[test]
 fn a_refused_change_is_not_kept() {
     let machine = Machine::new();
-    let mut service = machine.service(machine.serve());
+    let service = machine.service(machine.serve());
     machine.root.refuse.store(true, Ordering::SeqCst);
     let reply = service.handle(Command::SetCenter { enabled: true });
     assert_eq!(reply, Response::Error("The root service reported: rule taken".into()));
-    assert!(!view(&mut service, Command::Network).config.enabled);
+    assert!(!view(&service, Command::Network).config.enabled);
 }
 
 #[test]
 fn choices_can_be_made_without_the_root_service_while_off() {
     let machine = Machine::new();
-    let mut service = machine.service(machine.dir.join("absent.sock"));
-    let seen = view(&mut service, set("zen", Link::Wifi, false));
+    let service = machine.service(machine.dir.join("absent.sock"));
+    let seen = view(&service, set("zen", Link::Wifi, false));
     assert!(seen.state.is_none() && seen.root.is_some());
     assert_eq!(seen.config.apps.len(), 1);
     assert!(matches!(service.handle(Command::SetCenter { enabled: true }), Response::Error(_)));
@@ -167,8 +167,8 @@ fn choices_can_be_made_without_the_root_service_while_off() {
 #[test]
 fn a_restarted_root_service_gets_the_choices_again() {
     let machine = Machine::new();
-    let mut service = machine.service(machine.serve());
-    view(&mut service, Command::SetCenter { enabled: true });
+    let service = machine.service(machine.serve());
+    view(&service, Command::SetCenter { enabled: true });
     machine.sent();
     service.reapply_network().unwrap();
     assert!(machine.sent().is_empty());
@@ -180,7 +180,7 @@ fn a_restarted_root_service_gets_the_choices_again() {
 #[test]
 fn nothing_is_sent_while_network_center_was_never_on() {
     let machine = Machine::new();
-    let mut service = machine.service(machine.serve());
+    let service = machine.service(machine.serve());
     service.reapply_network().unwrap();
     assert!(machine.sent().is_empty());
 }
@@ -188,15 +188,15 @@ fn nothing_is_sent_while_network_center_was_never_on() {
 #[test]
 fn apps_are_named_from_their_desktop_files() {
     let machine = Machine::new();
-    let mut service = machine.service(machine.serve());
-    let seen = view(&mut service, Command::Network);
+    let service = machine.service(machine.serve());
+    let seen = view(&service, Command::Network);
     assert_eq!(seen.names, BTreeMap::from([("zen".into(), "Zen Browser".into())]));
 }
 
 #[test]
 fn a_failed_switch_on_is_switched_off_again() {
     let machine = Machine::new();
-    let mut service = machine.service(machine.serve());
+    let service = machine.service(machine.serve());
     machine.root.refuse.store(true, Ordering::SeqCst);
     service.handle(Command::SetCenter { enabled: true });
     // The root service may have got part of the way.
@@ -206,13 +206,13 @@ fn a_failed_switch_on_is_switched_off_again() {
 #[test]
 fn network_center_that_is_not_running_says_why() {
     let machine = Machine::new();
-    let mut service = machine.service(machine.serve());
-    view(&mut service, Command::SetCenter { enabled: true });
+    let service = machine.service(machine.serve());
+    view(&service, Command::SetCenter { enabled: true });
     machine.root.on.store(false, Ordering::SeqCst);
-    let waiting = view(&mut service, Command::Network).state.unwrap().error.unwrap();
+    let waiting = view(&service, Command::Network).state.unwrap().error.unwrap();
     assert!(waiting.contains("not running yet"), "{waiting}");
     machine.root.refuse.store(true, Ordering::SeqCst);
     assert!(service.reapply_network().is_err());
-    let why = view(&mut service, Command::Network).state.unwrap().error.unwrap();
+    let why = view(&service, Command::Network).state.unwrap().error.unwrap();
     assert!(why.contains("rule taken"), "{why}");
 }

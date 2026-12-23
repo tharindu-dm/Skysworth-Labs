@@ -1,7 +1,10 @@
 //! The user service reaching the root service, against a stand-in that answers once.
+mod common;
+
 use skysworthlabs_common::root::RootStatus;
 use skysworthlabs_common::{Command, Response};
-use skysworthlabs_daemon::{handle_line, root_client, Service};
+use skysworthlabs_daemon::hub::{Hub, Setup};
+use skysworthlabs_daemon::root_client;
 use skysworthlabs_hidpp::fake::FakeDevice;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
@@ -39,8 +42,9 @@ fn answering(reply: &'static str) -> (PathBuf, JoinHandle<String>) {
     (socket, served)
 }
 
-fn service(root: PathBuf) -> Service<FakeDevice> {
-    Service::new(temp_dir(), Box::new(|| Ok(Some(FakeDevice::new())))).with_root(root)
+fn service(root: PathBuf) -> Hub<FakeDevice> {
+    let mouse = Box::new(|| Ok(Some(FakeDevice::new())));
+    Hub::new(Setup { mouse, root, ..common::setup(&temp_dir()) })
 }
 
 #[test]
@@ -62,12 +66,6 @@ fn a_dead_socket_means_not_installed() {
     let socket = temp_dir().join("dead.sock");
     drop(UnixListener::bind(&socket).unwrap());
     assert_eq!(root_client::status(&socket), Err(NOT_INSTALLED.into()));
-}
-
-#[test]
-fn no_socket_configured_means_not_installed() {
-    let mut service = Service::new(temp_dir(), Box::new(|| Ok(Some(FakeDevice::new()))));
-    assert_eq!(service.handle(Command::RootStatus), Response::Unavailable { reason: NOT_INSTALLED.into() });
 }
 
 #[test]
@@ -107,8 +105,8 @@ fn closing_without_a_reply_means_no_answer() {
 
 #[test]
 fn devices_work_without_a_root_service() {
-    let mut service = service(temp_dir().join("absent.sock"));
-    match handle_line(&mut service, r#"{"v":2,"cmd":"state"}"#) {
+    let service = service(temp_dir().join("absent.sock"));
+    match service.handle_line(r#"{"v":2,"cmd":"state"}"#) {
         Response::Ok(state) => assert!(state.mouse.is_some()),
         other => panic!("{other:?}"),
     }

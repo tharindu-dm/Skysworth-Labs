@@ -1,8 +1,10 @@
 //! Laptop readings and mode changes, against a pretend /sys, profile tool and root service.
+mod common;
+
 use skysworthlabs_common::root::FanMode;
 use skysworthlabs_common::{Command, PerfMode, Performance, Response};
-use skysworthlabs_daemon::performance::{Laptop, Profiles};
-use skysworthlabs_daemon::Service;
+use skysworthlabs_daemon::hub::{Hub, Setup};
+use skysworthlabs_daemon::performance::Profiles;
 use skysworthlabs_hidpp::fake::FakeDevice;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
@@ -91,11 +93,15 @@ impl Machine {
         socket
     }
 
-    fn service(&self, root: PathBuf) -> Service<FakeDevice> {
+    fn service(&self, root: PathBuf) -> Hub<FakeDevice> {
         let profiles = FakeProfiles { current: Arc::clone(&self.profile), log: Arc::clone(&self.log) };
-        let laptop =
-            Laptop::new(self.dir.join("sys"), self.dir.join("performance.json"), root, Box::new(profiles));
-        Service::new(self.dir.join("backups"), Box::new(|| Ok(None))).with_laptop(laptop)
+        Hub::new(Setup { root, profiles: Box::new(profiles), ..common::setup(&self.dir) })
+    }
+
+    /// What an earlier run of the service saved.
+    fn saved(&self, text: &str) {
+        fs::create_dir_all(self.dir.join("skysworthlabs")).unwrap();
+        fs::write(self.dir.join("skysworthlabs/performance.json"), text).unwrap();
     }
 
     fn did(&self) -> Vec<String> {
@@ -103,7 +109,7 @@ impl Machine {
     }
 }
 
-fn read(service: &mut Service<FakeDevice>) -> Performance {
+fn read(service: &Hub<FakeDevice>) -> Performance {
     match service.handle(Command::Performance) {
         Response::Performance(p) => p,
         other => panic!("{other:?}"),
@@ -117,9 +123,9 @@ const COOL_OFF: &str = "{\"v\":1,\"cmd\":\"set_cool\",\"on\":false}";
 fn readings_come_from_the_machine() {
     let machine = Machine::new();
     machine.sensors("45000000\n");
-    let mut service = machine.service(machine.root("\"done\"\n"));
+    let service = machine.service(machine.root("\"done\"\n"));
     assert_eq!(
-        read(&mut service),
+        read(&service),
         Performance {
             cpu_c: Some(71),
             fans_rpm: vec![3199, 2722],
@@ -138,8 +144,8 @@ fn readings_come_from_the_machine() {
 #[test]
 fn absent_sensors_and_root_are_reported_not_invented() {
     let machine = Machine::new();
-    let mut service = machine.service(machine.dir.join("absent.sock"));
-    let seen = read(&mut service);
+    let service = machine.service(machine.dir.join("absent.sock"));
+    let seen = read(&service);
     assert_eq!((seen.cpu_c, seen.fan, seen.limit_w), (None, None, None));
     assert!(seen.fans_rpm.is_empty());
     assert_eq!(seen.root.as_deref(), Some(NOT_INSTALLED));
@@ -162,7 +168,7 @@ fn fan_controls_match_what_the_driver_can_do() {
         machine.sensors("45000000");
         machine.put("class/hwmon/hwmon4/name", chip);
         machine.put("class/hwmon/hwmon4/pwm1_enable", value);
-        let seen = read(&mut machine.service(machine.root("\"done\"\n")));
+        let seen = read(&machine.service(machine.root("\"done\"\n")));
         assert_eq!(seen.fans_rpm, [3199, 2722], "{chip}");
         assert_eq!((seen.fan_control, seen.fan_max, seen.fan), (control, max, fan), "{chip}");
     }
@@ -170,14 +176,14 @@ fn fan_controls_match_what_the_driver_can_do() {
     let machine = Machine::new();
     machine.sensors("45000000");
     fs::remove_file(machine.dir.join("sys/class/hwmon/hwmon4/pwm1_enable")).unwrap();
-    let seen = read(&mut machine.service(machine.root("\"done\"\n")));
+    let seen = read(&machine.service(machine.root("\"done\"\n")));
     assert_eq!((seen.fans_rpm.len(), seen.fan_control, seen.fan_max), (2, false, false));
 }
 
 #[test]
 fn the_mode_is_what_the_machine_is_doing() {
     let machine = Machine::new();
-    let mut service = machine.service(machine.root("\"done\"\n"));
+    let service = machine.service(machine.root("\"done\"\n"));
     for (limit, profile, mode) in [
         ("25000000", "performance", Some(PerfMode::Cool)),
         ("45000000", "performance", Some(PerfMode::Performance)),
@@ -186,7 +192,7 @@ fn the_mode_is_what_the_machine_is_doing() {
     ] {
         machine.sensors(limit);
         *machine.profile.lock().unwrap() = profile.into();
-        assert_eq!(read(&mut service).mode, mode, "{limit} {profile}");
+        assert_eq!(read(&service).mode, mode, "{limit} {profile}");
     }
 }
 
@@ -201,8 +207,8 @@ fn a_low_power_laptop_is_not_taken_for_a_cool_one() {
             true => machine.root_with_status(NOT_COOL, "\"done\"\n"),
             false => machine.dir.join("absent.sock"),
         };
-        let mut service = machine.service(root);
-        let seen = read(&mut service);
+        let service = machine.service(root);
+        let seen = read(&service);
         assert_eq!(seen.mode, Some(PerfMode::Balanced));
         assert!(seen.cool_blocked.unwrap().contains("already 15 W"));
 
@@ -215,7 +221,7 @@ fn a_low_power_laptop_is_not_taken_for_a_cool_one() {
         assert!(matches!(reply, Response::Performance(_)), "{reply:?}");
 
         // Chosen in an earlier version: not asked for again and again.
-        fs::write(machine.dir.join("performance.json"), "{\"mode\":\"cool\"}").unwrap();
+        machine.saved("{\"mode\":\"cool\"}");
         machine.did();
         service.reapply_laptop().unwrap();
         assert!(machine.did().is_empty());
@@ -225,17 +231,17 @@ fn a_low_power_laptop_is_not_taken_for_a_cool_one() {
 #[test]
 fn cool_is_explained_where_there_is_no_limit_to_lower() {
     let machine = Machine::new();
-    let mut service = machine.service(machine.root_with_status(NOT_COOL, "\"done\"\n"));
-    assert!(read(&mut service).cool_blocked.unwrap().contains("no power limit"));
+    let service = machine.service(machine.root_with_status(NOT_COOL, "\"done\"\n"));
+    assert!(read(&service).cool_blocked.unwrap().contains("no power limit"));
     machine.sensors("45000000");
-    assert_eq!(read(&mut service).cool_blocked, None);
+    assert_eq!(read(&service).cool_blocked, None);
 }
 
 #[test]
 fn a_mode_sets_the_profile_then_the_limit() {
     let machine = Machine::new();
     machine.sensors("45000000");
-    let mut service = machine.service(machine.root("\"done\"\n"));
+    let service = machine.service(machine.root("\"done\"\n"));
     let reply = service.handle(Command::SetMode { mode: PerfMode::Cool });
     assert!(matches!(reply, Response::Performance(_)), "{reply:?}");
     assert_eq!(machine.did(), ["profile balanced", COOL_ON]);
@@ -247,7 +253,7 @@ fn a_mode_sets_the_profile_then_the_limit() {
 fn a_refused_limit_gives_the_reason() {
     let machine = Machine::new();
     machine.sensors("45000000");
-    let mut service = machine.service(machine.root("{\"error\":\"no limit here\"}\n"));
+    let service = machine.service(machine.root("{\"error\":\"no limit here\"}\n"));
     let reply = service.handle(Command::SetMode { mode: PerfMode::Cool });
     assert_eq!(reply, Response::Error("The root service reported: no limit here".into()));
 }
@@ -258,7 +264,7 @@ fn a_limit_that_stays_is_reported_on_every_try() {
     machine.sensors("25000000");
     // The root service gave Cool up, but could not put the limit back.
     let root = machine.root_with_status(NOT_COOL, "{\"error\":\"limit stuck\"}\n");
-    let mut service = machine.service(root);
+    let service = machine.service(root);
     for _ in 0..2 {
         let reply = service.handle(Command::SetMode { mode: PerfMode::Balanced });
         assert_eq!(reply, Response::Error("The root service reported: limit stuck".into()));
@@ -269,12 +275,12 @@ fn a_limit_that_stays_is_reported_on_every_try() {
 fn profiles_still_change_without_the_root_service_when_not_cool() {
     let machine = Machine::new();
     machine.sensors("45000000");
-    let mut service = machine.service(machine.dir.join("absent.sock"));
+    let service = machine.service(machine.dir.join("absent.sock"));
     let reply = service.handle(Command::SetMode { mode: PerfMode::Performance });
     assert!(matches!(reply, Response::Performance(_)), "{reply:?}");
     // While Cool limits it, failing to lift the limit is an error.
     machine.sensors("25000000");
-    fs::write(machine.dir.join("performance.json"), "{\"mode\":\"cool\"}").unwrap();
+    machine.saved("{\"mode\":\"cool\"}");
     let reply = service.handle(Command::SetMode { mode: PerfMode::Balanced });
     assert_eq!(reply, Response::Error(NOT_INSTALLED.into()));
 }
@@ -282,7 +288,7 @@ fn profiles_still_change_without_the_root_service_when_not_cool() {
 #[test]
 fn the_fan_choice_goes_to_the_root_service() {
     let machine = Machine::new();
-    let mut service = machine.service(machine.root("\"done\"\n"));
+    let service = machine.service(machine.root("\"done\"\n"));
     service.handle(Command::SetFan { mode: FanMode::Max });
     assert_eq!(machine.did(), ["{\"v\":1,\"cmd\":\"set_fan\",\"mode\":\"max\"}"]);
 }
@@ -292,12 +298,12 @@ fn cool_is_applied_again_after_a_restart_but_max_fan_is_not() {
     let machine = Machine::new();
     machine.sensors("45000000");
     let root = machine.root("\"done\"\n");
-    let mut first = machine.service(root.clone());
+    let first = machine.service(root.clone());
     first.handle(Command::SetMode { mode: PerfMode::Cool });
     first.handle(Command::SetFan { mode: FanMode::Max });
     machine.did();
     // Only the limit: the profile is left as the person has it now.
-    let mut second = machine.service(root.clone());
+    let second = machine.service(root.clone());
     second.reapply_laptop().unwrap();
     assert_eq!(machine.did(), [COOL_ON]);
     machine.sensors("25000000");
@@ -312,26 +318,11 @@ fn cool_is_applied_again_after_a_restart_but_max_fan_is_not() {
 
 #[test]
 fn cool_mode_succeeds_even_when_power_profiles_daemon_fails() {
-    struct BrokenProfiles;
-    impl Profiles for BrokenProfiles {
-        fn get(&mut self) -> Result<String, String> {
-            Err("no PPD".into())
-        }
-        fn set(&mut self, _name: &str) -> Result<(), String> {
-            Err("no PPD".into())
-        }
-    }
     let machine = Machine::new();
     machine.sensors("45000000");
     let root = machine.root("\"done\"\n");
-    let laptop = Laptop::new(
-        machine.dir.join("sys"),
-        machine.dir.join("performance.json"),
-        root,
-        Box::new(BrokenProfiles),
-    );
-    let mut service: Service<FakeDevice> =
-        Service::new(machine.dir.join("backups"), Box::new(|| Ok(None))).with_laptop(laptop);
+    // Without profiles, as set up by default.
+    let service = Hub::new(Setup { root, ..common::setup(&machine.dir) });
     let reply = service.handle(Command::SetMode { mode: PerfMode::Cool });
     assert!(matches!(reply, Response::Performance(_)), "{reply:?}");
     assert_eq!(machine.did(), [COOL_ON]);
