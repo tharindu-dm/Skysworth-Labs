@@ -53,12 +53,12 @@ pub(super) fn run(
     check_separate(src, dst)?;
     if job.delete_extra {
         check_prunable(dst)?;
-        if fs::read_dir(dst).is_ok_and(|mut entries| entries.next().is_some()) {
-            check_not_empty(src)?;
-        }
     }
 
     let plan = Plan::new(src, dst, job.delete_extra).map_err(|e| format!("mirror failed: {e}"))?;
+    if plan.removes() {
+        check_not_empty(src)?;
+    }
     let owners = owners(dst);
     let listed = owners.as_ref().is_some_and(|jobs| jobs.contains(&job.id));
     let trusted = Trusted {
@@ -220,10 +220,14 @@ impl Plan {
         })
     }
 
+    fn removes(&self) -> bool {
+        !(self.extra.is_empty() && self.extra_folders.is_empty())
+    }
+
     /// Returns how many files it copied, and how many files and folders it removed.
     fn apply(&self, src: &Path, dst: &Path) -> Result<(u64, u64), String> {
         let copied = self.copy(src, dst).map_err(|e| format!("mirror failed: {e}"))?;
-        if !self.extra.is_empty() {
+        if self.removes() {
             // Copying takes time, and the drive may have been unplugged since the plan was made.
             check_not_empty(src)?;
         }
@@ -488,6 +492,21 @@ mod tests {
         std::os::unix::fs::symlink("/", src.join("link")).unwrap();
         assert!(run(&job, None, &[]).unwrap_err().contains("source folder is empty"));
         assert!(dst.join("a.txt").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_empty_source_is_no_problem_while_nothing_would_be_removed() {
+        let root = tmp_dir("mirror-both-empty");
+        let (src, dst) = (root.join("src"), root.join("dst"));
+        fs::create_dir_all(&src).unwrap();
+        let job = mirror_job(&src, &dst);
+        for _ in 0..2 {
+            assert_eq!(run(&job, None, &[]), Ok(Run::Done { copied: 0, deleted: 0 }));
+        }
+        fs::create_dir_all(dst.join("albums")).unwrap();
+        assert!(run(&job, None, &[]).unwrap_err().contains("source folder is empty"));
+        assert!(dst.join("albums").exists());
         let _ = fs::remove_dir_all(&root);
     }
 
