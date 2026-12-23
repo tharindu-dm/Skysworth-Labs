@@ -1,8 +1,10 @@
 //! Room for snapshots: whether the next one fits, and which old ones can go.
 use super::{statvfs_usage, try_clone, SnapshotManifest};
 use skysworthlabs_common::BackupJob;
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 const MANIFEST: &str = "manifest.json";
@@ -11,24 +13,32 @@ const MANIFEST: &str = "manifest.json";
 pub(super) fn check_space(src: &Path, snap_dir: &Path) -> Result<(), String> {
     let (total, used) = statvfs_usage(&snap_dir.to_string_lossy());
     let free = total.saturating_sub(used);
-    let (mut needed, mut sample) = (0, None);
-    measure(src, &mut needed, &mut sample);
-    // Some file systems do not tell their size, and a clone takes no space.
-    if total == 0 || needed <= free || sample.is_some_and(|file| clones(&file, snap_dir)) {
+    let mut drives = HashMap::new();
+    measure(src, &mut drives);
+    // Some file systems do not tell their size.
+    if total == 0 || drives.values().map(|(bytes, _)| bytes).sum::<u64>() <= free {
+        return Ok(());
+    }
+    // A clone takes no space, but only files on the same drive can be cloned.
+    let copied = drives.values().filter(|(_, sample)| !clones(sample, snap_dir));
+    let needed = copied.map(|(bytes, _)| bytes).sum();
+    if needed <= free {
         return Ok(());
     }
     let (needed, free) = (readable_size(needed), readable_size(free));
     Err(format!("not enough space on the target: the backup needs {needed} and {free} are free"))
 }
 
-/// Adds up the files below `dir`. What cannot be read is not copied either.
-fn measure(dir: &Path, bytes: &mut u64, sample: &mut Option<PathBuf>) {
+/// Adds up the files below `dir` for each drive they are on, with one of them as a sample. What
+/// cannot be read is not copied either.
+fn measure(dir: &Path, drives: &mut HashMap<u64, (u64, PathBuf)>) {
     for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
         match entry.file_type() {
-            Ok(kind) if kind.is_dir() => measure(&entry.path(), bytes, sample),
+            Ok(kind) if kind.is_dir() => measure(&entry.path(), drives),
             Ok(kind) if kind.is_file() => {
-                *bytes += entry.metadata().map_or(0, |meta| meta.len());
-                sample.get_or_insert_with(|| entry.path());
+                if let Ok(meta) = File::open(entry.path()).and_then(|file| file.metadata()) {
+                    drives.entry(meta.dev()).or_insert_with(|| (0, entry.path())).0 += meta.len();
+                }
             }
             _ => {}
         }
