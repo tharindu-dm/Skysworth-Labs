@@ -1,8 +1,8 @@
 //! One-way folder mirroring. A run is planned first and then does only what was planned, so files
 //! the mirror did not put in the target are not touched before the person has agreed to it.
 use super::{
-    check_prunable, check_separate, copy_file_atomic, ensure_target_mounted, write_whole, MountEntry,
-    EARLIER_SNAPSHOT_ROOT, SNAPSHOT_ROOT,
+    check_prunable, check_separate, copy_file_atomic, ensure_target_mounted, is_from_restore, write_whole,
+    MountEntry, EARLIER_SNAPSHOT_ROOT, SNAPSHOT_ROOT,
 };
 use serde::{Deserialize, Serialize};
 use skysworthlabs_common::{MirrorJob, MirrorReview};
@@ -167,18 +167,20 @@ impl Plan {
         Ok(())
     }
 
-    /// Finds what the source does not have. Backup snapshots stay wherever they are.
+    /// Finds what the source does not have. Backup snapshots and what a restore made stay wherever
+    /// they are: a file replaced by a restore may exist nowhere else.
     fn find_extra(&mut self, dst: &Path, dir: &Path, seen: &HashSet<PathBuf>) -> io::Result<()> {
         for entry in fs::read_dir(dst.join(dir))? {
             let entry = entry?;
             let name = entry.file_name();
             let rel = dir.join(&name);
             let extra = !seen.contains(&rel);
-            if rel == Path::new(MARKER) || (extra && (name == SNAPSHOT_ROOT || name == EARLIER_SNAPSHOT_ROOT))
-            {
+            let is_dir = entry.file_type()?.is_dir();
+            let snapshots = name == SNAPSHOT_ROOT || name == EARLIER_SNAPSHOT_ROOT;
+            if rel == Path::new(MARKER) || (extra && (snapshots || (is_dir && is_from_restore(&name)))) {
                 continue;
             }
-            if entry.file_type()?.is_dir() {
+            if is_dir {
                 match self.find_extra(dst, &rel, seen) {
                     Ok(()) => {}
                     // Such as `lost+found`: what cannot be read cannot be emptied either.
@@ -507,6 +509,31 @@ mod tests {
         fs::create_dir_all(dst.join("albums")).unwrap();
         assert!(run(&job, None, &[]).unwrap_err().contains("source folder is empty"));
         assert!(dst.join("albums").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn folders_made_by_a_restore_are_not_extra() {
+        let root = tmp_dir("mirror-restores");
+        let (src, dst) = (root.join("src"), root.join("dst"));
+        fs::create_dir_all(src.join("sub")).unwrap();
+        fs::write(src.join("a.txt"), "a").unwrap();
+        let job = mirror_job(&src, &dst);
+        run(&job, None, &[]).unwrap();
+        let kept = ["replaced-1766000000", "restored-1766000000-2", "sub/my docs-replaced-1766000000"];
+        let extra = ["docs-restored-2024-01-02", "restored-", "unreplaced-1766000000"];
+        for folder in kept.iter().chain(&extra) {
+            fs::create_dir_all(dst.join(folder)).unwrap();
+            fs::write(dst.join(folder).join("notes.txt"), "only copy").unwrap();
+        }
+        // Three files and the three folders they were in.
+        assert_eq!(run(&job, None, &[]), Ok(Run::Done { copied: 0, deleted: 6 }));
+        for folder in kept {
+            assert_eq!(read(dst.join(folder).join("notes.txt")), "only copy", "{folder}");
+        }
+        for folder in extra {
+            assert!(!dst.join(folder).exists(), "{folder}");
+        }
         let _ = fs::remove_dir_all(&root);
     }
 
