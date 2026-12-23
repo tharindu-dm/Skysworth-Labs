@@ -14,9 +14,11 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream as StdUnixStream;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::task::Poll;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
+use tokio::signal::unix::{signal, SignalKind};
 
 type DaemonHub = Hub<Hidraw>;
 
@@ -39,7 +41,10 @@ async fn reapply_all(hub: &Arc<DaemonHub>, waits: &'static [Duration]) {
 
 fn main() -> Result<(), Box<dyn Error>> {
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
-    rt.block_on(async_main())
+    let result = rt.block_on(async_main());
+    // Cutting off a write to a mouse's memory could damage a profile. A copy may be cut off.
+    rt.shutdown_timeout(Duration::from_secs(10));
+    result
 }
 
 async fn async_main() -> Result<(), Box<dyn Error>> {
@@ -92,7 +97,7 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
         }
     });
 
-    // A thread of its own, because it never ends.
+    // A thread of its own, because it never ends and a stop waits for the workers.
     let sleep_hub = Arc::clone(&hub);
     let rt = tokio::runtime::Handle::current();
     std::thread::spawn(move || {
@@ -107,16 +112,35 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
         }
     });
 
-    // Quiet 30s background ticker for scheduled storage mirrors/backups and rootd recovery.
-    let tick_hub = Arc::clone(&hub);
-    tokio::spawn(async move {
-        loop {
-            tokio::time::sleep(TICK).await;
-            let _ = on_worker(&tick_hub, Hub::run_due_jobs).await;
-            let _ = on_worker(&tick_hub, Hub::reapply_system).await;
-        }
-    });
+    // Apart from each other, so that a long backup does not hold up the power limit.
+    tokio::spawn(repeat(Arc::clone(&hub), Hub::run_due_jobs));
+    tokio::spawn(repeat(Arc::clone(&hub), Hub::reapply_system));
 
+    tokio::spawn(accept(listener, hub));
+    asked_to_stop().await?;
+    let _ = fs::remove_file(&socket);
+    Ok(())
+}
+
+/// Does `work` every half minute, never twice at once.
+async fn repeat(hub: Arc<DaemonHub>, work: fn(&DaemonHub)) {
+    loop {
+        tokio::time::sleep(TICK).await;
+        let _ = on_worker(&hub, work).await;
+    }
+}
+
+async fn asked_to_stop() -> std::io::Result<()> {
+    let (mut term, mut int) = (signal(SignalKind::terminate())?, signal(SignalKind::interrupt())?);
+    std::future::poll_fn(|cx| match (term.poll_recv(cx), int.poll_recv(cx)) {
+        (Poll::Pending, Poll::Pending) => Poll::Pending,
+        _ => Poll::Ready(()),
+    })
+    .await;
+    Ok(())
+}
+
+async fn accept(listener: UnixListener, hub: Arc<DaemonHub>) {
     loop {
         match listener.accept().await {
             Ok((stream, _)) => {
