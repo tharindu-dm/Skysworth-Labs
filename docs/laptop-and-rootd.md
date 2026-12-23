@@ -4,7 +4,7 @@
 
 - **Power Profiles:** Reads and switches `Balanced` / `Performance` via `net.hadess.PowerProfiles` (`power-profiles-daemon`).
 - **Cool Mode (25 W RAPL Cap):** On Intel systems exposing `/sys/class/powercap/intel-rapl:0`, `skysworthlabs-rootd` backs up original PL1/PL2 limits and applies a 25 W cap, restoring originals on disable, service stop, or restart.
-- **Fan Control:** Switches `pwm1_enable` between `Auto` and `Max` for the kernel drivers `hp`, `asus`, `thinkpad`, `acer` and `dell_smm` (Dell: `Auto` only, its driver has no full speed setting). The names and values are in `FAN_CHIPS` (`crates/common/src/root.rs`), taken from the kernel source; only `hp` has been tested on hardware. ThinkPads also need `thinkpad_acpi` loaded with `fan_control=1`. Desktop boards and Legion laptops show fan speeds only.
+- **Fan Control:** Switches `pwm1_enable` between `Auto` and `Max` for the kernel drivers `hp`, `asus`, `thinkpad`, `acer` and `dell_smm` (Dell: `Auto` only, its driver has no full speed setting). The names and values are in `FAN_CHIPS` (`crates/common/src/root.rs`), taken from the kernel source; only `hp` has been tested on hardware. ThinkPads also need `thinkpad_acpi` loaded with `fan_control=1`. Desktop boards and Legion laptops show fan speeds only. When the service starts or stops it returns the fans to `Auto` only if it had set `Max` itself.
 
 ## Per-App Network Center (`crates/rootd/src/network.rs`)
 
@@ -19,5 +19,5 @@
 ## Overclocking & Settings (`crates/daemon/src/overclock.rs`, `crates/daemon/src/settings.rs`)
 
 - **NVIDIA tuning:** The daemon reads clocks and limits through NVML (`libnvidia-ml.so.1`). Clock offsets, power limit, and clock locks are set by `skysworthlabs-rootd` (`crates/rootd/src/gpu.rs`), within fixed bounds, on the first GPU only. Setting them has not been verified on hardware: the service's `CapabilityBoundingSet` may be too narrow for the driver to accept writes.
-- **Known limits:** The service resets GPU clocks, power limit, and persistence mode whenever it starts or stops, which also undoes settings made by other tools. A failed fan restore skips that GPU reset.
+- **Known limits:** The service resets GPU clocks, power limit, and persistence mode whenever it starts or stops, which also undoes settings made by other tools.
 - **System Info:** Battery health (`energy_full` vs `energy_full_design`, cycle count), active `sched-ext` scheduler, and `fwupdmgr` firmware update checks.

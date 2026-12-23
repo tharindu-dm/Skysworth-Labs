@@ -153,8 +153,51 @@ fn a_new_start_restores_what_a_crash_left() {
 }
 
 #[test]
+fn fans_another_program_set_are_left_alone() {
+    let machine = Machine::new();
+    machine.put(PWM, "1\n");
+    // What starting and stopping the service does.
+    assert!(machine.power().release_fans(false).unwrap().is_empty());
+    machine.power().restore().unwrap();
+    assert_eq!(machine.get(PWM), "1");
+
+    // Ours, until they are handed back once.
+    machine.power().set_fan(FanMode::Max).unwrap();
+    assert_eq!(machine.power().release_fans(true).unwrap().len(), 1, "a dry run only tells");
+    assert_eq!(machine.get(PWM), "0");
+    assert_eq!(machine.power().release_fans(false).unwrap().len(), 1);
+    assert_eq!(machine.get(PWM), "2");
+    machine.put(PWM, "1\n");
+    machine.power().restore().unwrap();
+    assert_eq!(machine.get(PWM), "1");
+    assert_eq!(fs::read_dir(&machine.run).unwrap().count(), 0);
+}
+
+#[test]
+fn a_max_that_was_released_from_outside_is_not_set_again() {
+    let machine = Machine::new();
+    let mut running = machine.power();
+    running.set_fan(FanMode::Max).unwrap();
+    machine.power().restore().unwrap();
+    running.reassert().unwrap();
+    assert_eq!(machine.get(PWM), "2");
+}
+
+#[test]
+fn a_failed_max_hands_the_fans_back() {
+    let machine = Machine::new();
+    // Two drivers, of which the second refuses.
+    fs::create_dir_all(machine.sys.join("class/hwmon/hwmon5/pwm1_enable")).unwrap();
+    machine.put("class/hwmon/hwmon5/name", "asus\n");
+    let mut power = machine.power();
+    assert!(power.set_fan(FanMode::Max).is_err());
+    assert_eq!(machine.get(PWM), "2");
+}
+
+#[test]
 fn a_failed_fan_restore_still_restores_power() {
     let machine = Machine::new();
+    machine.power().set_fan(FanMode::Max).unwrap();
     machine.power().set_cool(true).unwrap();
     fs::remove_file(machine.sys.join(PWM)).unwrap();
     fs::create_dir(machine.sys.join(PWM)).unwrap();

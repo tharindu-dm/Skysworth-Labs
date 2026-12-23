@@ -22,6 +22,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A scheduled mirror or backup that keeps failing waits longer each time, from 10 minutes up to 6 hours, instead of running again every 30 seconds and wearing the drive.
 - A backup that does not fit on the drive is not started, and snapshots cut off by a crash or a lost drive are cleared before the next one.
 - Fan control uses the names and values of the real kernel drivers. ASUS laptops are now recognised, Dell laptops are no longer offered a Max setting their driver refuses, and desktop boards show fan speeds without fan buttons that could not work. Only HP has been tested on hardware.
+- Starting or stopping the root service no longer resets fans that another program set, and trouble with the fans no longer skips restoring the GPU.
 - Root service errors name the right fix for both installs (`skysworthlabs-root-setup` for a package, `./install-root` from source), and the "service is not running" errors in the app and CLI say how to start it.
 - Device descriptors in `~/.config/skysworthlabs/devices/` are now read by the daemon, and descriptors with malformed USB ids are skipped.
 - The root service no longer panics on a GPU whose reported tuning limits are inverted or outside the safety range.
