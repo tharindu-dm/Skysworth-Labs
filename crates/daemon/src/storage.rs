@@ -496,7 +496,7 @@ fn statvfs_usage(mount_point: &str) -> (u64, u64) {
     (total, total.saturating_sub(avail))
 }
 
-/// The mounted drives, and what else is mounted where drives and network folders usually are.
+/// The mounted drives, and what else is mounted inside the folders where drives usually are.
 fn parse_proc_mounts(text: &str) -> Vec<MountEntry> {
     text.lines()
         .filter_map(|line| {
@@ -505,9 +505,10 @@ fn parse_proc_mounts(text: &str) -> Vec<MountEntry> {
             let mount_point = decode_mount_escapes(parts.next()?);
             let fs_type = parts.next()?.to_string();
             // `autofs` only waits for something to be mounted, and `tmpfs` is memory.
-            let shared =
-                ["/run/media", "/media", "/mnt"].iter().any(|dir| Path::new(&mount_point).starts_with(dir))
-                    && !matches!(fs_type.as_str(), "autofs" | "tmpfs");
+            let shared = ["/run/media", "/media", "/mnt"]
+                .iter()
+                .any(|dir| mount_point != *dir && Path::new(&mount_point).starts_with(dir))
+                && !matches!(fs_type.as_str(), "autofs" | "tmpfs");
             (dev.starts_with("/dev/") || shared).then_some(MountEntry { dev, mount_point, fs_type })
         })
         .collect()
@@ -1162,12 +1163,16 @@ mod tests {
     fn a_folder_on_the_network_can_be_read_from() {
         let mounts = parse_proc_mounts(
             "overlay / overlay rw 0 0\ntmpfs /run tmpfs rw 0 0\ntmpfs /mnt/ram tmpfs rw 0 0\n\
-             systemd-1 /mnt/auto autofs rw 0 0\nnas:/share /mnt/nas nfs4 rw 0 0\n",
+             systemd-1 /mnt/auto autofs rw 0 0\nnas:/share /mnt/nas nfs4 rw 0 0\n\
+             nas:/all /media nfs4 rw 0 0\n",
         );
         let job = |src: &str, dst: &str| check_drives(src, dst, &mounts);
         assert_eq!(job("/mnt/nas/docs", "/home/me/copy"), Ok(()));
         // Not there yet, or not what the folder is for.
-        for src in ["/mnt/auto/docs", "/mnt/ram/docs", "/mnt/other/docs", "/run/media/me/drive"] {
+        // `/media/usb` may be a drive that was unplugged, and then the share shows up below it.
+        for src in
+            ["/media/usb/docs", "/mnt/auto/docs", "/mnt/ram/docs", "/mnt/other/docs", "/run/media/me/drive"]
+        {
             assert!(job(src, "/home/me/copy").is_err(), "{src}");
         }
         assert!(job("/home/me/docs", "/mnt/nas/copy").is_err(), "writing there was never tried");
