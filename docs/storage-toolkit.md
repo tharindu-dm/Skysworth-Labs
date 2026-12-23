@@ -14,7 +14,7 @@ Jobs are saved in `storage.json` in the Skysworth Labs data folder. If that file
    - Safely ejects external drives by unmounting all mounted partitions and powering off the USB bridge via `udisksctl power-off -b <dev> --no-user-interaction`.
 3. **Folder Mirroring (`MirrorJob`):**
    - One-way incremental sync from a source directory to a target directory. Source and target must be full paths, and neither may lie inside the other.
-   - A file is copied again when its size differs or its modification time differs by more than 2 seconds (exFAT/FAT32 granularity). Copies keep the source's modification time, go through a temporary file, and skip symlinks.
+   - A file is copied again when its size differs or its modification time differs by more than 2 seconds (exFAT/FAT32 granularity). Copies keep the source's modification time and permissions, go through a temporary file, and skip symlinks.
    - **Mount Safety Guard:** Paths under `/run/media/`, `/media/`, or `/mnt/` must be on a mounted drive, so an unplugged drive is never written to, or read as an empty source.
    - **The first run into a folder that already has files asks before it deletes or replaces any of them.** It stops before it changes anything and shows how many files and which. It goes ahead once you agree to exactly those files, and asks again if they are others by then.
    - After its first complete run, the job is written into `.skysworthlabs-mirror.json` in the target. From then on it replaces files at the same paths as the source without asking, including any you put there yourself later. A job that is not in that file asks before it replaces anything. A mirror from an earlier version has no such file yet: it keeps updating its files and only asks before it would delete some.
@@ -30,4 +30,5 @@ Jobs are saved in `storage.json` in the Skysworth Labs data folder. If that file
    - **Restore in place** asks first, then puts the snapshot's files back into the source. The current version of every file it replaces is kept in `<source>-replaced-<timestamp>`, and files added since the snapshot stay.
    - Both folders are private to you. They go inside the source instead (`restored-<timestamp>`, `replaced-<timestamp>`) if beside it is another drive or a folder you may not write to, such as `/home`. The next backup then includes them, so move or delete them when you are done.
    - Old snapshots are never removed automatically, so watch the free space on the target.
+   - Permissions are kept, and each snapshot folder is readable only by you. On drives without permissions (exFAT, FAT32) they are lost.
    - Symlinks and file ownership are not backed up.

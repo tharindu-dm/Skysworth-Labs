@@ -9,10 +9,10 @@ use skysworthlabs_common::{
 };
 use std::collections::HashMap;
 use std::ffi::{CString, OsStr};
-use std::fs::{self, DirBuilder, File};
+use std::fs::{self, DirBuilder, File, Permissions};
 use std::io::{self, BufRead, BufReader};
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -699,7 +699,7 @@ fn new_snapshot_dir(job_dir: &Path, earlier: &Path, epoch: u64) -> io::Result<(S
             id = format!("{epoch}-{n}");
             continue;
         }
-        match fs::create_dir(&dir) {
+        match DirBuilder::new().mode(0o700).create(&dir) {
             Ok(()) => return Ok((id, dir)),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => id = format!("{epoch}-{n}"),
             Err(e) => return Err(e),
@@ -736,7 +736,7 @@ fn write_snapshot(
 }
 
 fn backup_tree(src: &Path, dst: &Path, count: &mut u64, bytes: &mut u64) -> io::Result<()> {
-    fs::create_dir_all(dst)?;
+    copy_folder(src, dst)?;
     for entry in fs::read_dir(src)? {
         let entry = entry?;
         let ftype = entry.file_type()?;
@@ -769,7 +769,7 @@ struct Restore {
 impl Restore {
     /// Restores `src`, the snapshot's copy of the folder `rel`.
     fn tree(&mut self, src: &Path, rel: &Path) -> io::Result<()> {
-        fs::create_dir_all(self.dest.join(rel))?;
+        copy_folder(src, &self.dest.join(rel))?;
         for entry in fs::read_dir(src)? {
             let entry = entry?;
             let ftype = entry.file_type()?;
@@ -926,8 +926,8 @@ fn scan_snapshots(target_root: &Path, job_id: &str) -> Vec<BackupSnapshot> {
     snaps
 }
 
-/// Copies through a temporary file (attempting zero-copy `FICLONE` reflink on Btrfs/XFS
-/// before falling back to `copy_file_range` via `fs::copy`) and preserves modification time.
+/// Copies through a temporary file, as an instant clone where the file system can (Btrfs, XFS), and
+/// keeps the modification time and permissions.
 fn copy_file_atomic(src: &Path, dst: &Path) -> io::Result<u64> {
     if let Some(parent) = dst.parent() {
         fs::create_dir_all(parent)?;
@@ -936,30 +936,38 @@ fn copy_file_atomic(src: &Path, dst: &Path) -> io::Result<u64> {
     name.push(".skysworthlabs-tmp");
     let tmp = PathBuf::from(name);
     let copy = || -> io::Result<u64> {
-        let meta = fs::metadata(src)?;
-        let modified = meta.modified()?;
-        let src_file = File::open(src)?;
-        let dst_file = File::create(&tmp)?;
-        // Linux FICLONE ioctl (0x40049409) gives instant CoW clones on Btrfs/XFS; otherwise copy_file_range.
+        let mut from = File::open(src)?;
+        let meta = from.metadata()?;
+        // Left by a copy that was cut off. The new one is private until it is complete.
+        let _ = fs::remove_file(&tmp);
+        let mut to = File::options().write(true).create_new(true).mode(0o600).open(&tmp)?;
+        // Linux FICLONE ioctl (0x40049409).
         const FICLONE: libc::Ioctl = 0x4004_9409;
-        let cloned = unsafe { libc::ioctl(dst_file.as_raw_fd(), FICLONE, src_file.as_raw_fd()) } == 0;
-        let bytes = if cloned {
-            meta.len()
-        } else {
-            drop(dst_file);
-            drop(src_file);
-            fs::copy(src, &tmp)?
-        };
-        let file = File::open(&tmp)?;
-        // Some network file systems refuse this; the copy is still good.
-        let _ = file.set_modified(modified);
-        file.sync_all()?;
+        let cloned = unsafe { libc::ioctl(to.as_raw_fd(), FICLONE, from.as_raw_fd()) } == 0;
+        let bytes = if cloned { meta.len() } else { io::copy(&mut from, &mut to)? };
+        // Some file systems refuse these; the copy is still good, and stays private.
+        let _ = to.set_permissions(meta.permissions());
+        let _ = to.set_modified(meta.modified()?);
+        to.sync_all()?;
         fs::rename(&tmp, dst)?;
         Ok(bytes)
     };
     copy().inspect_err(|_| {
         let _ = fs::remove_file(&tmp);
     })
+}
+
+/// Makes the folder `dst` with the permissions of `src`, unless it is there already. It stays open
+/// to its owner, or the next run could not update it.
+fn copy_folder(src: &Path, dst: &Path) -> io::Result<()> {
+    if dst.is_dir() {
+        return Ok(());
+    }
+    DirBuilder::new().mode(0o700).recursive(true).create(dst)?;
+    let mode = fs::metadata(src)?.permissions().mode();
+    // As with files: some file systems refuse this.
+    let _ = fs::set_permissions(dst, Permissions::from_mode(mode | 0o700));
+    Ok(())
 }
 
 fn load_config(path: &Path) -> SavedConfig {
@@ -1469,6 +1477,65 @@ mod tests {
         let inside = root.join("drive").join(SNAPSHOT_ROOT).join(&job).join(&snap).join("files/x");
         assert!(mgr.restore_backup(&job, &snap, Some(&text(&inside)), false).is_err());
         assert!(beside_docs(&root, "restored").is_empty());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    fn mode(path: &Path) -> u32 {
+        fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    fn set_mode(path: &Path, mode: u32) {
+        fs::set_permissions(path, Permissions::from_mode(mode)).unwrap();
+    }
+
+    #[test]
+    fn copies_keep_who_may_read_and_run_them() {
+        let root = tmp_dir("modes");
+        let (src, drive) = (root.join("docs"), root.join("drive"));
+        fs::create_dir_all(src.join("private")).unwrap();
+        fs::create_dir_all(&drive).unwrap();
+        fs::write(src.join("private/key"), "secret").unwrap();
+        fs::write(src.join("run.sh"), "#!/bin/sh").unwrap();
+        set_mode(&src.join("private/key"), 0o600);
+        set_mode(&src.join("run.sh"), 0o755);
+        set_mode(&src.join("private"), 0o700);
+        set_mode(&src, 0o710);
+
+        let same = |copy: &Path, own: u32| {
+            assert_eq!(mode(copy), own, "{}", copy.display());
+            assert_eq!(mode(&copy.join("private/key")), 0o600, "{}", copy.display());
+            assert_eq!(mode(&copy.join("run.sh")), 0o755, "{}", copy.display());
+            assert_eq!(mode(&copy.join("private")), 0o700, "{}", copy.display());
+        };
+        mirror::run(&mirror_job(&src, &root.join("mirror")), None, &[]).unwrap();
+        same(&root.join("mirror"), 0o710);
+
+        let mut mgr = manager(&root);
+        let view = mgr.add_backup("n".into(), text(&src), text(&drive), BackupSchedule::Manual).unwrap();
+        let job = view.backups[0].id.clone();
+        let snap = mgr.run_backup(&job).unwrap().backups[0].snapshots[0].clone();
+        same(&Path::new(&snap.path).join("files"), 0o710);
+        assert_eq!(mode(Path::new(&snap.path)), 0o700, "a snapshot is for its owner only");
+
+        mgr.restore_backup(&job, &snap.id, None, false).unwrap();
+        // Snapshots from before permissions were kept say nothing about who may enter.
+        same(&beside_docs(&root, "restored")[0], 0o700);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_read_only_folder_can_be_mirrored_again() {
+        let root = tmp_dir("read-only-folder");
+        let (src, dst) = (root.join("src"), root.join("dst"));
+        fs::create_dir_all(src.join("locked")).unwrap();
+        fs::write(src.join("locked/a"), "a").unwrap();
+        set_mode(&src.join("locked"), 0o555);
+        let job = mirror_job(&src, &dst);
+        mirror::run(&job, None, &[]).unwrap();
+
+        set_mode(&src.join("locked"), 0o755);
+        fs::write(src.join("locked/b"), "b").unwrap();
+        assert_eq!(mirror::run(&job, None, &[]), Ok(mirror::Run::Done { copied: 1, deleted: 0 }));
         let _ = fs::remove_dir_all(&root);
     }
 

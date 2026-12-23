@@ -1,8 +1,8 @@
 //! One-way folder mirroring. A run is planned first and then does only what was planned, so files
 //! the mirror did not put in the target are not touched before the person has agreed to it.
 use super::{
-    check_prunable, check_separate, copy_file_atomic, ensure_target_mounted, is_from_restore, write_whole,
-    MountEntry, EARLIER_SNAPSHOT_ROOT, SNAPSHOT_ROOT,
+    check_prunable, check_separate, copy_file_atomic, copy_folder, ensure_target_mounted, is_from_restore,
+    write_whole, MountEntry, EARLIER_SNAPSHOT_ROOT, SNAPSHOT_ROOT,
 };
 use serde::{Deserialize, Serialize};
 use skysworthlabs_common::{MirrorJob, MirrorReview};
@@ -70,7 +70,7 @@ pub(super) fn run(
         }
     }
 
-    fs::create_dir_all(dst).map_err(|e| format!("could not create target folder: {e}"))?;
+    copy_folder(src, dst).map_err(|e| format!("could not create target folder: {e}"))?;
     let (copied, deleted) = plan.apply(src, dst)?;
 
     // Only now: until a first run is complete, there are files the person was asked about.
@@ -238,7 +238,7 @@ impl Plan {
 
     fn copy(&self, src: &Path, dst: &Path) -> io::Result<u64> {
         for rel in &self.folders {
-            fs::create_dir_all(dst.join(rel))?;
+            copy_folder(&src.join(rel), &dst.join(rel))?;
         }
         let mut copied = 0;
         for rel in self.new.iter().chain(&self.replaced) {
