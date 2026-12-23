@@ -2003,6 +2003,30 @@ mod tests {
     }
 
     #[test]
+    fn newer_snapshots_with_a_part_of_an_unreadable_folder_stay_as_well() {
+        let root = tmp_dir("keep-parts");
+        let (mut mgr, id, folder) = keeping(&root, Some(1));
+        let dir = root.join("docs/dir");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("a"), "a").unwrap();
+        age_snapshots(&mut mgr, &id, &folder, 1);
+        fs::write(dir.join("b"), "b").unwrap();
+        set_mode(&dir.join("a"), 0o000);
+        if File::open(dir.join("a")).is_ok() {
+            return; // Root reads everything.
+        }
+        mgr.run_backup(&id).unwrap();
+        let second = snapshot_ids(&mgr)[0].clone();
+        rewrite(&folder, &second, "2", 5);
+        set_mode(&dir, 0o000);
+        mgr.run_backup(&id).unwrap();
+        assert!(folder.join("1/files/dir/a").exists(), "the last one with all of the folder");
+        assert!(folder.join("2/files/dir/b").exists(), "a file that came later");
+        set_mode(&dir, 0o700);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn a_half_removed_snapshot_is_not_restored() {
         let root = tmp_dir("half-removed");
         let (mut mgr, id, folder) = keeping(&root, None);
