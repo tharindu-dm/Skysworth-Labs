@@ -1,14 +1,11 @@
 //! `skysworthlabsd`: async, event-driven user daemon with fine-grained subsystem locks.
 use skysworthlabs_common::root::ROOT_SOCKET;
-use skysworthlabs_common::{socket_path, Command, Request, Response, MAX_MESSAGE, PROTOCOL_VERSION};
-use skysworthlabs_daemon::network::Center;
-use skysworthlabs_daemon::overclock::OverclockReader;
-use skysworthlabs_daemon::performance::{Laptop, PowerProfiles};
-use skysworthlabs_daemon::settings::SettingsManager;
-use skysworthlabs_daemon::storage::StorageManager;
+use skysworthlabs_common::{socket_path, Response, MAX_MESSAGE};
+use skysworthlabs_daemon::dbus;
+use skysworthlabs_daemon::headset::Bluetooth;
+use skysworthlabs_daemon::hub::{Hub, Setup};
+use skysworthlabs_daemon::performance::PowerProfiles;
 use skysworthlabs_daemon::uevent::UeventMonitor;
-use skysworthlabs_daemon::vitals::VitalsReader;
-use skysworthlabs_daemon::{data_path, dbus, gear, headset, Service};
 use skysworthlabs_hidpp::device::{Device, DeviceKind};
 use skysworthlabs_hidpp::hidraw::{self, Hidraw};
 use std::error::Error;
@@ -16,250 +13,26 @@ use std::fs::{self, Permissions};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream as StdUnixStream;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 
-/// Independent subsystem locks so slow disk/D-Bus/RFCOMM ops never block HID++ or telemetry.
-struct DaemonHub {
-    hidpp: Arc<Mutex<Service<Hidraw>>>,
-    laptop: Arc<Mutex<Laptop>>,
-    network: Arc<Mutex<Center>>,
-    vitals: Arc<Mutex<VitalsReader>>,
-    gear: Arc<Mutex<gear::GearReader>>,
-    overclock: Arc<Mutex<OverclockReader>>,
-    settings: Arc<Mutex<SettingsManager>>,
-    storage: Arc<Mutex<StorageManager>>,
+type DaemonHub = Hub<Hidraw>;
+
+/// The hub does file, bus and device work, which would stall the other connections.
+async fn on_worker<R: Send + 'static>(
+    hub: &Arc<DaemonHub>,
+    work: impl FnOnce(&DaemonHub) -> R + Send + 'static,
+) -> Result<R, tokio::task::JoinError> {
+    let hub = Arc::clone(hub);
+    tokio::task::spawn_blocking(move || work(&hub)).await
 }
 
-impl DaemonHub {
-    fn new(data: &std::path::Path, config: &std::path::Path) -> Self {
-        let hidpp = Service::new(data_path(data, "backups"), opener_for(DeviceKind::Mouse))
-            .with_keyboard(opener_for(DeviceKind::Keyboard), data_path(config, "keyboard.json"))
-            .with_root(ROOT_SOCKET.into());
-        Self {
-            hidpp: Arc::new(Mutex::new(hidpp)),
-            laptop: Arc::new(Mutex::new(Laptop::new(
-                "/sys".into(),
-                config.join("skysworthlabs/performance.json"),
-                ROOT_SOCKET.into(),
-                Box::new(PowerProfiles),
-            ))),
-            network: Arc::new(Mutex::new(Center::new(
-                config.join("skysworthlabs/network.json"),
-                ROOT_SOCKET.into(),
-                data_folders(data),
-            ))),
-            vitals: Arc::new(Mutex::new(VitalsReader::default())),
-            gear: Arc::new(Mutex::new(gear::GearReader::default())),
-            overclock: Arc::new(Mutex::new(OverclockReader::new(
-                "/sys".into(),
-                "/proc".into(),
-                Some(ROOT_SOCKET.into()),
-            ))),
-            settings: Arc::new(Mutex::new(SettingsManager::new(
-                "/sys".into(),
-                config.join("skysworthlabs/settings.json"),
-                Some(ROOT_SOCKET.into()),
-            ))),
-            storage: Arc::new(Mutex::new(StorageManager::new(
-                "/sys".into(),
-                "/proc".into(),
-                config.join("skysworthlabs/storage.json"),
-            ))),
-        }
-    }
-
-    async fn dispatch(&self, command: Command) -> Response {
-        match command {
-            Command::Vitals => {
-                let vitals = Arc::clone(&self.vitals);
-                run_blocking(move || {
-                    Response::Vitals(vitals.lock().unwrap_or_else(PoisonError::into_inner).read())
-                })
-                .await
-            }
-            Command::Gear => {
-                let gear = Arc::clone(&self.gear);
-                run_blocking(move || {
-                    Response::Gear(gear.lock().unwrap_or_else(PoisonError::into_inner).read())
-                })
-                .await
-            }
-            Command::Headset => run_blocking(|| Response::Headset(headset::read_headset())).await,
-            Command::SetHeadsetAmbient { mode } => {
-                run_blocking(move || match headset::set_ambient(mode) {
-                    Ok(view) => Response::Headset(view),
-                    Err(e) => Response::Error(e),
-                })
-                .await
-            }
-            Command::SetHeadsetVolume { pct } => {
-                run_blocking(move || match headset::set_volume(pct) {
-                    Ok(view) => Response::Headset(view),
-                    Err(e) => Response::Error(e),
-                })
-                .await
-            }
-            Command::SetHeadsetMute { muted } => {
-                run_blocking(move || match headset::set_mute(muted) {
-                    Ok(view) => Response::Headset(view),
-                    Err(e) => Response::Error(e),
-                })
-                .await
-            }
-            Command::Performance | Command::SetMode { .. } | Command::SetFan { .. } => {
-                let laptop = Arc::clone(&self.laptop);
-                run_blocking(move || {
-                    let mut guard = laptop.lock().unwrap_or_else(PoisonError::into_inner);
-                    let changed = match &command {
-                        Command::SetMode { mode } => guard.set_mode(*mode),
-                        Command::SetFan { mode } => guard.set_fan(*mode),
-                        _ => Ok(()),
-                    };
-                    match changed {
-                        Ok(()) => Response::Performance(guard.read()),
-                        Err(e) => Response::Error(e),
-                    }
-                })
-                .await
-            }
-            Command::Network
-            | Command::SetCenter { .. }
-            | Command::SetOtherApps { .. }
-            | Command::SetAppRule { .. } => {
-                let net = Arc::clone(&self.network);
-                run_blocking(move || {
-                    let mut guard = net.lock().unwrap_or_else(PoisonError::into_inner);
-                    let changed = match &command {
-                        Command::SetCenter { enabled } => guard.set_enabled(*enabled),
-                        Command::SetOtherApps { link } => guard.set_other(*link),
-                        Command::SetAppRule { id, rule } => guard.set_rule(id.clone(), *rule),
-                        _ => Ok(()),
-                    };
-                    match changed {
-                        Ok(()) => Response::Network(guard.view()),
-                        Err(e) => Response::Error(e),
-                    }
-                })
-                .await
-            }
-            Command::Overclock | Command::SetGpuOverclock(_) | Command::ResetGpuOverclock => {
-                let oc = Arc::clone(&self.overclock);
-                run_blocking(move || {
-                    let guard = oc.lock().unwrap_or_else(PoisonError::into_inner);
-                    let res = match command {
-                        Command::Overclock => Ok(guard.read()),
-                        Command::SetGpuOverclock(tuning) => guard.apply_gpu(tuning),
-                        Command::ResetGpuOverclock => guard.reset_gpu(),
-                        _ => unreachable!(),
-                    };
-                    match res {
-                        Ok(view) => Response::Overclock(view),
-                        Err(e) => Response::Error(e),
-                    }
-                })
-                .await
-            }
-            Command::Settings | Command::SetNotifications { .. } => {
-                let settings = Arc::clone(&self.settings);
-                run_blocking(move || {
-                    let mut guard = settings.lock().unwrap_or_else(PoisonError::into_inner);
-                    let res = match command {
-                        Command::Settings => Ok(guard.read()),
-                        Command::SetNotifications { enabled } => guard.set_notifications(enabled),
-                        _ => unreachable!(),
-                    };
-                    match res {
-                        Ok(view) => Response::Settings(view),
-                        Err(e) => Response::Error(e),
-                    }
-                })
-                .await
-            }
-            Command::Storage
-            | Command::MountPartition { .. }
-            | Command::EjectDrive { .. }
-            | Command::AddMirrorJob { .. }
-            | Command::RemoveMirrorJob { .. }
-            | Command::RunMirrorJob { .. }
-            | Command::AddBackupJob { .. }
-            | Command::RemoveBackupJob { .. }
-            | Command::RunBackupJob { .. }
-            | Command::RestoreBackup { .. } => {
-                let storage = Arc::clone(&self.storage);
-                run_blocking(move || {
-                    let mut guard = storage.lock().unwrap_or_else(PoisonError::into_inner);
-                    let res = match command {
-                        Command::Storage => Ok(guard.read()),
-                        Command::MountPartition { dev_path } => guard.mount_partition(&dev_path),
-                        Command::EjectDrive { name } => guard.eject_drive(&name),
-                        Command::AddMirrorJob {
-                            name,
-                            source,
-                            target,
-                            delete_extra,
-                            auto_sync,
-                            interval_mins,
-                        } => guard.add_mirror(name, source, target, delete_extra, auto_sync, interval_mins),
-                        Command::RemoveMirrorJob { id } => guard.remove_mirror(&id),
-                        Command::RunMirrorJob { id, accept } => guard.run_mirror(&id, accept.as_ref()),
-                        Command::AddBackupJob { name, source, target, schedule, keep } => {
-                            guard.add_backup(name, source, target, schedule, keep)
-                        }
-                        Command::RemoveBackupJob { id } => guard.remove_backup(&id),
-                        Command::RunBackupJob { id } => guard.run_backup(&id),
-                        Command::RestoreBackup { job_id, snapshot_id, destination, overwrite } => {
-                            guard.restore_backup(&job_id, &snapshot_id, destination.as_deref(), overwrite)
-                        }
-                        _ => unreachable!(),
-                    };
-                    match res {
-                        Ok(view) => Response::Storage(view),
-                        Err(e) => Response::Error(e),
-                    }
-                })
-                .await
-            }
-            other => {
-                let hidpp = Arc::clone(&self.hidpp);
-                run_blocking(move || hidpp.lock().unwrap_or_else(PoisonError::into_inner).handle(other)).await
-            }
-        }
-    }
-
-    async fn reapply_keyboard(&self) {
-        let hidpp = Arc::clone(&self.hidpp);
-        let _ = tokio::task::spawn_blocking(move || {
-            let mut svc = hidpp.lock().unwrap_or_else(PoisonError::into_inner);
-            svc.invalidate_hidpp_cache();
-            if let Err(e) = svc.reapply_keyboard() {
-                eprintln!("could not restore keyboard lighting: {e}");
-            }
-        })
-        .await;
-    }
-
-    async fn reapply_system(&self) {
-        let laptop = Arc::clone(&self.laptop);
-        let network = Arc::clone(&self.network);
-        let _ = tokio::task::spawn_blocking(move || {
-            if let Err(e) = laptop.lock().unwrap_or_else(PoisonError::into_inner).reapply() {
-                eprintln!("could not reapply laptop mode: {e}");
-            }
-            if let Err(e) = network.lock().unwrap_or_else(PoisonError::into_inner).reapply() {
-                eprintln!("could not reapply network center: {e}");
-            }
-        })
-        .await;
-    }
-}
-
-async fn run_blocking(f: impl FnOnce() -> Response + Send + 'static) -> Response {
-    tokio::task::spawn_blocking(f)
-        .await
-        .unwrap_or_else(|e| Response::Error(format!("worker task panicked: {e}")))
+/// After a start or wake-up, when devices and the root service may have forgotten everything.
+async fn reapply_all(hub: &Arc<DaemonHub>) {
+    let _ = on_worker(hub, Hub::reapply_keyboard).await;
+    let _ = on_worker(hub, Hub::reapply_system).await;
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -285,12 +58,22 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
         .ok_or("HOME is not set")?;
 
-    let hub = Arc::new(DaemonHub::new(&data, &config));
+    let hub = Arc::new(Hub::new(Setup {
+        sys: "/sys".into(),
+        proc: "/proc".into(),
+        apps: data_folders(&data),
+        data,
+        config,
+        root: ROOT_SOCKET.into(),
+        mouse: opener_for(DeviceKind::Mouse),
+        keyboard: opener_for(DeviceKind::Keyboard),
+        profiles: Box::new(PowerProfiles),
+        headsets: Box::new(Bluetooth),
+    }));
     eprintln!("skysworthlabsd listening on {}", socket.display());
 
     // Apply saved state once at startup.
-    hub.reapply_keyboard().await;
-    hub.reapply_system().await;
+    reapply_all(&hub).await;
 
     // Event-driven kernel uevent hotplug monitor (zero polling!).
     let uevent_hub = Arc::clone(&hub);
@@ -300,7 +83,7 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
                 match monitor.next_event().await {
                     Ok(ev) => match ev.subsystem.as_str() {
                         "hidraw" | "usb" if ev.action == "add" || ev.action == "remove" => {
-                            uevent_hub.reapply_keyboard().await;
+                            let _ = on_worker(&uevent_hub, Hub::reapply_keyboard).await;
                         }
                         "block" => {
                             dbus::invalidate_smart_cache(ev.devname.as_deref());
@@ -331,12 +114,8 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
         interval.tick().await;
         loop {
             interval.tick().await;
-            let st = Arc::clone(&tick_hub.storage);
-            let _ = tokio::task::spawn_blocking(move || {
-                st.lock().unwrap_or_else(PoisonError::into_inner).tick();
-            })
-            .await;
-            tick_hub.reapply_system().await;
+            let _ = on_worker(&tick_hub, Hub::run_due_jobs).await;
+            let _ = on_worker(&tick_hub, Hub::reapply_system).await;
         }
     });
 
@@ -376,15 +155,14 @@ fn watch_logind_sleep(rt: tokio::runtime::Handle, hub: Arc<DaemonHub>) {
                 let hub = Arc::clone(&hub);
                 rt.spawn(async move {
                     tokio::time::sleep(Duration::from_millis(250)).await;
-                    hub.reapply_keyboard().await;
-                    hub.reapply_system().await;
+                    reapply_all(&hub).await;
                 });
             }
         }
     }
 }
 
-async fn serve_async(mut stream: UnixStream, hub: &DaemonHub) -> std::io::Result<()> {
+async fn serve_async(mut stream: UnixStream, hub: &Arc<DaemonHub>) -> std::io::Result<()> {
     let (reader, mut writer) = stream.split();
     let mut line = String::new();
     let mut buf = BufReader::new(reader.take(MAX_MESSAGE));
@@ -398,11 +176,9 @@ async fn serve_async(mut stream: UnixStream, hub: &DaemonHub) -> std::io::Result
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "message too long or cut off"));
     }
 
-    let response = match serde_json::from_str::<Request>(&line) {
-        Ok(r) if r.v == PROTOCOL_VERSION => hub.dispatch(r.command).await,
-        Ok(r) => Response::Error(format!("unsupported protocol version {}", r.v)),
-        Err(e) => Response::Error(format!("bad request: {e}")),
-    };
+    let response = on_worker(hub, move |hub| hub.handle_line(&line))
+        .await
+        .unwrap_or_else(|e| Response::Error(format!("worker task panicked: {e}")));
     if let Response::Error(e) = &response {
         eprintln!("request failed: {e}");
     }
