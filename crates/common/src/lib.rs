@@ -148,6 +148,9 @@ pub enum Command {
     },
     /// Without a destination this makes a new folder near the source, or restores into the
     /// source with `overwrite`. Replaced files are kept in a folder of their own.
+    ///
+    /// Earlier services keep nothing. They only know the earlier name, so they refuse this one.
+    #[serde(rename = "restore_snapshot", alias = "restore_backup")]
     RestoreBackup {
         job_id: String,
         snapshot_id: String,
@@ -636,4 +639,24 @@ pub fn call(command: Command) -> io::Result<Response> {
     write_message(&stream, &Request::new(command))?;
     let line = read_message(&stream)?.ok_or_else(|| io::Error::other("the service closed the connection"))?;
     Ok(serde_json::from_str(&line)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_restore_has_a_name_that_earlier_services_refuse() {
+        let restore = Command::RestoreBackup {
+            job_id: "backup-1".into(),
+            snapshot_id: "1".into(),
+            destination: None,
+            overwrite: false,
+        };
+        let sent = serde_json::to_string(&Request::new(restore.clone())).unwrap();
+        assert!(sent.contains(r#""cmd":"restore_snapshot""#), "{sent}");
+        // An earlier app is still understood; what it asks for is done the safe way.
+        let earlier = sent.replace("restore_snapshot", "restore_backup");
+        assert_eq!(serde_json::from_str::<Request>(&earlier).unwrap().command, restore);
+    }
 }

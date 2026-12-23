@@ -12,3 +12,9 @@ export function reviewAction({ remove, replace }: MirrorReview): string {
 export function reviewRest({ remove, replace, examples }: MirrorReview): number {
   return Math.max(0, remove + replace - examples.length);
 }
+
+/** An error in words that help. A service from before an update does not know the newer requests. */
+export function explain(error: string): string {
+  if (!error.includes("unknown variant")) return error;
+  return "The background service is older than this app, so nothing was changed. Restart it with: systemctl --user restart skysworthlabsd";
+}
