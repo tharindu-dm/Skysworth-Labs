@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 
 const ZONES: &[&str] = &["class/powercap/intel-rapl:0", "class/powercap/intel-rapl-mmio:0"];
 const SAVED: &str = "power.json";
+/// Present while the fans are not as the firmware or another program left them, but as set here.
+const FANS_SET: &str = "fans-set";
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 struct Limits {
@@ -37,9 +39,19 @@ impl Power {
     pub fn set_fan(&mut self, mode: FanMode) -> io::Result<()> {
         self.max = false;
         match mode {
-            FanMode::Auto => restore_fans(&self.sys, false).and_then(|done| self.need_fan(!done.is_empty())),
+            // Asked for by the person, so whoever set the fans before.
+            FanMode::Auto => {
+                let done = restore_fans(&self.sys, false)?;
+                self.forget_fans()?;
+                self.need_fan(!done.is_empty())
+            }
             FanMode::Max => {
-                self.write_max()?;
+                let mark = self.run.join(FANS_SET);
+                fs::write(&mark, "").map_err(|e| context(&mark, e))?;
+                if let Err(e) = self.write_max() {
+                    let _ = self.release_fans(false);
+                    return Err(e);
+                }
                 self.max = true;
                 Ok(())
             }
@@ -87,14 +99,36 @@ impl Power {
         } else {
             Ok(())
         };
+        // The same goes for fans that were handed back.
+        self.max = self.max && self.run.join(FANS_SET).exists();
         let fan = if self.max { self.write_max() } else { Ok(()) };
         limits.and(fan)
     }
 
-    /// Hands the fans back and restores the saved limits; both are always tried.
+    /// Hands the fans back to the firmware if they were set here. Returns what was (or would be) written.
+    pub fn release_fans(&mut self, dry_run: bool) -> io::Result<Vec<String>> {
+        if !self.run.join(FANS_SET).exists() {
+            return Ok(Vec::new());
+        }
+        let done = restore_fans(&self.sys, dry_run)?;
+        if !dry_run {
+            self.max = false;
+            self.forget_fans()?;
+        }
+        Ok(done)
+    }
+
+    fn forget_fans(&self) -> io::Result<()> {
+        let mark = self.run.join(FANS_SET);
+        match fs::remove_file(&mark) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(context(&mark, e)),
+            _ => Ok(()),
+        }
+    }
+
+    /// Hands back the fans and restores the saved limits; both are always tried.
     pub fn restore(&mut self) -> io::Result<()> {
-        self.max = false;
-        let fans = restore_fans(&self.sys, false).map(drop);
+        let fans = self.release_fans(false).map(drop);
         let limits = self.restore_limits().map(drop);
         fans.and(limits)
     }

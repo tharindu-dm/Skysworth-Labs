@@ -1,7 +1,7 @@
 //! `skysworthlabs-rootd`: started by systemd on the first connection to its socket.
 use serde::Deserialize;
 use skysworthlabs_rootd::network::{Network, Programs};
-use skysworthlabs_rootd::{peer_creds, power::Power, restore_fans, serve_client, Controls};
+use skysworthlabs_rootd::{peer_creds, power::Power, serve_client, Controls};
 use std::error::Error;
 use std::fs;
 use std::os::fd::FromRawFd;
@@ -52,31 +52,39 @@ fn main() -> Result<(), Box<dyn Error>> {
     serve()
 }
 
+/// Takes back the power limits, the fans and the GPU. Each is tried whatever happens to the others.
 fn restore_laptop(dry_run: bool) -> Result<(), Box<dyn Error>> {
-    // Power first: a fan failure must not leave the processor limited.
     let mut saved = power();
-    let limits = if dry_run {
-        if saved.has_saved_limits() {
-            println!("would restore the power limits");
-        }
-        Ok(false)
+    let limits = if !saved.has_saved_limits() {
+        Ok(())
+    } else if dry_run {
+        println!("would restore the power limits");
+        Ok(())
     } else {
-        saved.restore_limits()
+        saved.restore_limits().map(|_| println!("restored the power limits"))
     };
-    let actions = restore_fans(Path::new("/sys"), dry_run)?;
-    if actions.is_empty() {
-        println!("no supported fan control found");
-    }
-    for action in actions {
-        println!("{}{action}", if dry_run { "would " } else { "" });
-    }
-    if limits? {
-        println!("restored the power limits");
-    }
+    let fans = saved.release_fans(dry_run).map(|actions| {
+        for action in actions {
+            println!("{}{action}", if dry_run { "would " } else { "" });
+        }
+    });
     if !dry_run {
-        let _ = skysworthlabs_rootd::gpu::reset_if_applied(Path::new(RUN));
+        // Told but not counted as a failure: this runs before the service starts, and a graphics driver
+        // that does not answer must not keep the other controls from working.
+        if let Err(e) = skysworthlabs_rootd::gpu::reset_if_applied(Path::new(RUN)) {
+            eprintln!("could not reset the GPU: {e}");
+        }
     }
-    Ok(())
+    let failed: Vec<String> =
+        [limits.err().map(|e| format!("power limits: {e}")), fans.err().map(|e| format!("fans: {e}"))]
+            .into_iter()
+            .flatten()
+            .collect();
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(failed.join("; ").into())
+    }
 }
 
 fn remove_network(dry_run: bool) -> Result<(), Box<dyn Error>> {
