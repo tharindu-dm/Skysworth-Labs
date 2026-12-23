@@ -8,11 +8,11 @@ use skysworthlabs_common::{
     StorageView,
 };
 use std::collections::HashMap;
-use std::ffi::CString;
-use std::fs::{self, File};
+use std::ffi::{CString, OsStr};
+use std::fs::{self, DirBuilder, File};
 use std::io::{self, BufRead, BufReader};
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -214,7 +214,7 @@ impl StorageManager {
         }
     }
 
-    /// Restores into `destination`. Without one, into a new folder beside the source, or into the
+    /// Restores into `destination`. Without one, into a new folder near the source, or into the
     /// source itself with `overwrite`. Files that get replaced are kept in a folder of their own.
     pub fn restore_backup(
         &mut self,
@@ -246,7 +246,7 @@ impl StorageManager {
             return Err("a snapshot cannot be restored into itself".into());
         }
         if new_folder {
-            dest = new_sibling(&dest, &format!("restored-{snapshot_id}"))
+            dest = new_folder_near(&dest, &format!("restored-{snapshot_id}"))
                 .map_err(|e| format!("could not create a folder to restore into: {e}"))?;
         }
         let mut restore = Restore { dest: dest.clone(), overwrite, files: 0, replaced: 0, kept: None };
@@ -800,14 +800,19 @@ impl Restore {
     fn keep(&mut self, target: &Path, rel: &Path) -> io::Result<()> {
         let kept = match self.kept.take() {
             Some(kept) => kept,
-            None => new_sibling(&self.dest, &format!("replaced-{}", now_epoch()))?,
+            None => new_folder_near(&self.dest, &format!("replaced-{}", now_epoch()))?,
         };
         let copy = self.kept.insert(kept).join(rel);
         if let Some(parent) = copy.parent() {
             fs::create_dir_all(parent)?;
         }
-        // A second name for the same file costs nothing; file systems without them get a copy.
-        fs::hard_link(target, &copy).or_else(|_| copy_file_atomic(target, &copy).map(drop))?;
+        // A second name for the same file costs nothing. File systems without them get a copy, and so
+        // does a file that has other names already, because it can still be changed through those.
+        let there = fs::symlink_metadata(target)?;
+        let linked = (there.nlink() == 1 || there.is_symlink()) && fs::hard_link(target, &copy).is_ok();
+        if !linked {
+            copy_file_atomic(target, &copy)?;
+        }
         self.replaced += 1;
         Ok(())
     }
@@ -833,20 +838,36 @@ fn same_content(a: &Path, b: &Path) -> io::Result<bool> {
     }
 }
 
-/// Makes a folder named `<name>-<suffix>` next to `path` that did not exist before.
-fn new_sibling(path: &Path, suffix: &str) -> io::Result<PathBuf> {
-    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "the folder has no place beside it"));
-    };
-    fs::create_dir_all(parent)?;
-    let mut base = name.to_owned();
-    base.push(format!("-{suffix}"));
-    let mut name = base.clone();
+/// Makes a new, private folder for a restore: `<name>-<suffix>` beside `path`. It goes inside `path`
+/// if beside it is another drive or a folder this user may not write to, such as `/home`.
+fn new_folder_near(path: &Path, suffix: &str) -> io::Result<PathBuf> {
+    if let (Some(parent), Some(name), true) = (path.parent(), path.file_name(), has_place_beside(path)) {
+        fs::create_dir_all(parent)?;
+        let mut name = name.to_owned();
+        name.push(format!("-{suffix}"));
+        match new_folder(parent, &name) {
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied && path.is_dir() => {}
+            made => return made,
+        }
+    }
+    new_folder(path, suffix.as_ref())
+}
+
+/// Whether what lies beside `path` is on the same drive. A folder that is gone was no drive's root.
+fn has_place_beside(path: &Path) -> bool {
+    let drive = |path: &Path| fs::metadata(path).map(|m| m.dev()).ok();
+    drive(path).is_none_or(|own| path.parent().and_then(drive) == Some(own))
+}
+
+/// Makes a folder in `parent` that did not exist before, with a number after its name if need be.
+fn new_folder(parent: &Path, base: &OsStr) -> io::Result<PathBuf> {
+    let mut name = base.to_owned();
     for n in 2.. {
-        match fs::create_dir(parent.join(&name)) {
+        // Private: what is put in may come from a folder that others cannot enter.
+        match DirBuilder::new().mode(0o700).create(parent.join(&name)) {
             Ok(()) => return Ok(parent.join(name)),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-                name.clone_from(&base);
+                name = base.to_owned();
                 name.push(format!("-{n}"));
             }
             Err(e) => return Err(e),
@@ -1324,6 +1345,59 @@ mod tests {
         assert!(!kept[0].join("same.txt").exists(), "an unchanged file is not a replaced one");
         assert!(view.backups[0].last_status.contains(&text(&kept[0])), "{}", view.backups[0].last_status);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_kept_file_does_not_change_through_its_other_names() {
+        let root = tmp_dir("kept-links");
+        let (dest, snap) = (root.join("dest"), root.join("snap"));
+        fs::create_dir_all(&dest).unwrap();
+        fs::create_dir_all(&snap).unwrap();
+        fs::write(snap.join("a.txt"), "from the snapshot").unwrap();
+        fs::write(dest.join("a.txt"), "mine").unwrap();
+        fs::hard_link(dest.join("a.txt"), dest.join("b.txt")).unwrap();
+        let mut restore = Restore { dest: dest.clone(), overwrite: true, files: 0, replaced: 0, kept: None };
+        restore.tree(&snap, Path::new("")).unwrap();
+        fs::write(dest.join("b.txt"), "edited later").unwrap();
+        assert_eq!(fs::read_to_string(restore.kept.unwrap().join("a.txt")).unwrap(), "mine");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn folders_for_a_restore_are_private_and_need_no_room_beside_the_source() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tmp_dir("near");
+        let parent = root.join("home");
+        let home = parent.join("me");
+        fs::create_dir_all(&home).unwrap();
+        let near = new_folder_near(&home, "restored-1").unwrap();
+        assert_eq!(near, parent.join("me-restored-1"));
+        assert_eq!(fs::metadata(&near).unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(new_folder_near(&home, "restored-1").unwrap(), parent.join("me-restored-1-2"));
+
+        // Like `/home/me`, whose parent belongs to root.
+        fs::set_permissions(&parent, fs::Permissions::from_mode(0o500)).unwrap();
+        let writable = fs::create_dir(parent.join("probe")).is_ok();
+        let inside = new_folder_near(&home, "restored-1");
+        fs::set_permissions(&parent, fs::Permissions::from_mode(0o700)).unwrap();
+        if !writable {
+            assert_eq!(inside.unwrap(), home.join("restored-1"));
+        }
+
+        // A source that is gone is restored to where it was.
+        let gone = root.join("gone/docs");
+        assert_eq!(new_folder_near(&gone, "restored-1").unwrap(), root.join("gone/docs-restored-1"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_drive_has_no_place_beside_it() {
+        // The root of any mounted file system will do; this only asks and makes nothing.
+        let shm = Path::new("/dev/shm");
+        if shm.is_dir() && fs::metadata(shm).unwrap().dev() != fs::metadata("/dev").unwrap().dev() {
+            assert!(!has_place_beside(shm));
+        }
+        assert!(has_place_beside(&tmp_dir("beside").join("folder")));
     }
 
     #[test]

@@ -280,15 +280,15 @@
                     <li>
                       <span class="sub">{formatEpoch(s.created_epoch)} · {s.file_count} files ({formatBytes(s.total_bytes)})</span>
                       <span class="job-actions">
-                        <button disabled={busy} title="Puts the files in a new folder beside {b.source}"
+                        <button disabled={busy} title="Puts the files in a new folder near {b.source} and changes nothing else"
                           onclick={() => run(restore(b.id, s.id, false))}>Restore to new folder</button>
-                        <button disabled={busy} onclick={() => (asking = `restore:${s.id}`)}>Restore in place</button>
+                        <button disabled={busy} onclick={() => (asking = `restore:${b.id}:${s.id}`)}>Restore in place</button>
                       </span>
-                      {#if asking === `restore:${s.id}`}
+                      {#if asking === `restore:${b.id}:${s.id}`}
                         <Confirm action="Replace current files" {busy} onno={() => (asking = null)}
                           onyes={() => confirmed(restore(b.id, s.id, true))}>
                           Files in {b.source} go back to how they were on {formatEpoch(s.created_epoch)}. The current
-                          version of each replaced file is kept in a new folder beside it. Files added since then stay.
+                          version of each replaced file is kept in a new folder near it. Files added since then stay.
                         </Confirm>
                       {/if}
                     </li>
