@@ -1,5 +1,6 @@
 //! Device-agnostic external/internal drive management, folder mirroring, and scheduled backups.
 mod mirror;
+mod retention;
 
 use crate::dbus::{read_udisks_health, udisks_eject, udisks_mount};
 use serde::{Deserialize, Serialize};
@@ -165,7 +166,11 @@ impl StorageManager {
         source: String,
         target: String,
         schedule: BackupSchedule,
+        keep: Option<u32>,
     ) -> Result<StorageView, String> {
+        if keep == Some(0) {
+            return Err("at least one snapshot must be kept".into());
+        }
         let src = expand_home(source.trim());
         let dst = expand_home(target.trim());
         if !src.is_dir() {
@@ -184,6 +189,7 @@ impl StorageManager {
             source: src.to_string_lossy().into_owned(),
             target: dst.to_string_lossy().into_owned(),
             schedule,
+            keep,
             last_run_epoch: None,
             last_status: "Ready".into(),
             backoff: Backoff::default(),
@@ -660,7 +666,8 @@ fn record_backup(job: &mut BackupJob, ran: Result<Taken, String>) -> Result<(), 
     match ran {
         Ok(taken) => {
             job.last_run_epoch = Some(taken.epoch);
-            job.last_status = format!("Backed up {} files{}", taken.files, unread_note(&taken.unread));
+            job.last_status =
+                format!("Backed up {} files{}{}", taken.files, unread_note(&taken.unread), taken.old);
             job.backoff = Backoff::default();
             Ok(())
         }
@@ -694,12 +701,20 @@ fn execute_backup(job: &BackupJob, mounts: &[MountEntry]) -> Result<Taken, Strin
     let created_epoch = now_epoch();
     let job_dir = target_root.join(SNAPSHOT_ROOT).join(&job.id);
     let earlier = target_root.join(EARLIER_SNAPSHOT_ROOT).join(&job.id);
+    refuse_link(&target_root.join(SNAPSHOT_ROOT))
+        .and_then(|()| refuse_link(&job_dir))
+        .map_err(|e| e.to_string())?;
+    retention::clear_unfinished(&job_dir);
     let snap_dir = new_snapshot_dir(&job_dir, &earlier, created_epoch)
         .map_err(|e| format!("could not create snapshot dir: {e}"))?;
-    let written = write_snapshot(job, src, &snap_dir, created_epoch);
+    let mut written = retention::check_space(src, &snap_dir)
+        .and_then(|()| write_snapshot(job, src, &snap_dir, created_epoch));
     if written.is_err() {
         // Only the folder made above; without a manifest it would never be listed.
         let _ = fs::remove_dir_all(&snap_dir);
+    }
+    if let (Ok(taken), Some(keep)) = (&mut written, job.keep) {
+        taken.old = retention::remove_old(job, keep, &snap_dir, taken.files);
     }
     written
 }
@@ -707,8 +722,6 @@ fn execute_backup(job: &BackupJob, mounts: &[MountEntry]) -> Result<Taken, Strin
 /// Makes a folder that did not exist before, named after the time. Names already taken
 /// in `earlier` are skipped too, so one name never means two snapshots.
 fn new_snapshot_dir(job_dir: &Path, earlier: &Path, epoch: u64) -> io::Result<PathBuf> {
-    job_dir.parent().map_or(Ok(()), refuse_link)?;
-    refuse_link(job_dir)?;
     fs::create_dir_all(job_dir)?;
     let mut id = epoch.to_string();
     for n in 2.. {
@@ -727,13 +740,16 @@ fn new_snapshot_dir(job_dir: &Path, earlier: &Path, epoch: u64) -> io::Result<Pa
 }
 
 fn write_snapshot(job: &BackupJob, src: &Path, snap_dir: &Path, epoch: u64) -> Result<Taken, String> {
-    let mut taken = Taken { epoch, files: 0, bytes: 0, unread: Vec::new() };
+    let mut taken = Taken { epoch, files: 0, bytes: 0, unread: Vec::new(), old: String::new() };
     taken.tree(src, &snap_dir.join("files"), Path::new("")).map_err(|e| format!("backup failed: {e}"))?;
     if !src.is_dir() {
         return Err("the source folder went away during the backup".into());
     }
     if taken.unread.len() as u64 > taken.files {
         return Err(format!("most of the source could not be read{}", unread_note(&taken.unread)));
+    }
+    if taken.files == 0 {
+        return Err("the source folder is empty, so no snapshot was made".into());
     }
 
     let manifest = SnapshotManifest {
@@ -758,6 +774,8 @@ struct Taken {
     bytes: u64,
     /// Files and folders left out, relative to the source.
     unread: Vec<PathBuf>,
+    /// What became of the older snapshots.
+    old: String,
 }
 
 impl Taken {
@@ -980,10 +998,7 @@ fn copy_file_atomic(src: &Path, dst: &Path) -> io::Result<u64> {
         // Left by a copy that was cut off. The new one is private until it is complete.
         let _ = fs::remove_file(&tmp);
         let mut to = File::options().write(true).create_new(true).mode(0o600).open(&tmp)?;
-        // Linux FICLONE ioctl (0x40049409).
-        const FICLONE: libc::Ioctl = 0x4004_9409;
-        let cloned = unsafe { libc::ioctl(to.as_raw_fd(), FICLONE, from.as_raw_fd()) } == 0;
-        let bytes = if cloned { meta.len() } else { io::copy(&mut from, &mut to)? };
+        let bytes = if try_clone(&from, &to) { meta.len() } else { io::copy(&mut from, &mut to)? };
         // Some file systems refuse these; the copy is still good, and stays private.
         let _ = to.set_permissions(meta.permissions());
         let _ = to.set_modified(meta.modified()?);
@@ -994,6 +1009,13 @@ fn copy_file_atomic(src: &Path, dst: &Path) -> io::Result<u64> {
     copy().inspect_err(|_| {
         let _ = fs::remove_file(&tmp);
     })
+}
+
+/// Makes `to` share the data of `from`, where the file system can.
+fn try_clone(from: &File, to: &File) -> bool {
+    // Linux FICLONE ioctl (0x40049409).
+    const FICLONE: libc::Ioctl = 0x4004_9409;
+    unsafe { libc::ioctl(to.as_raw_fd(), FICLONE, from.as_raw_fd()) == 0 }
 }
 
 enum Copied {
@@ -1160,6 +1182,7 @@ mod tests {
                 src.to_string_lossy().into(),
                 target.to_string_lossy().into(),
                 BackupSchedule::Daily,
+                None,
             )
             .unwrap();
         let job_id = view.backups[0].id.clone();
@@ -1229,7 +1252,7 @@ mod tests {
             (outer.clone(), root.join("elsewhere/../outer/x")),
         ] {
             assert!(add_pruning_mirror(&mut mgr, &src, &dst).is_err(), "mirror {src:?} -> {dst:?}");
-            let backup = mgr.add_backup("b".into(), text(&src), text(&dst), BackupSchedule::Manual);
+            let backup = mgr.add_backup("b".into(), text(&src), text(&dst), BackupSchedule::Manual, None);
             assert!(backup.is_err(), "backup {src:?} -> {dst:?}");
         }
         // A shared name prefix is not containment.
@@ -1315,7 +1338,8 @@ mod tests {
         fs::create_dir_all(&drive).unwrap();
         fs::write(src.join("notes.txt"), "important").unwrap();
         let mut mgr = manager(&root);
-        let view = mgr.add_backup("Notes".into(), text(&src), text(&drive), BackupSchedule::Manual).unwrap();
+        let view =
+            mgr.add_backup("Notes".into(), text(&src), text(&drive), BackupSchedule::Manual, None).unwrap();
         let job = view.backups[0].id.clone();
         let old = mgr.run_backup(&job).unwrap().backups[0].snapshots[0].id.clone();
         fs::rename(drive.join("SkysworthLabs-Backups"), drive.join("StrikeLabs-Backups")).unwrap();
@@ -1373,7 +1397,8 @@ mod tests {
         fs::write(src.join("notes.txt"), "notes").unwrap();
         let old = age(&src.join("notes.txt"));
         let mut mgr = manager(&root);
-        let view = mgr.add_backup("n".into(), text(&src), text(&drive), BackupSchedule::Manual).unwrap();
+        let view =
+            mgr.add_backup("n".into(), text(&src), text(&drive), BackupSchedule::Manual, None).unwrap();
         let job = view.backups[0].id.clone();
         let snap = mgr.run_backup(&job).unwrap().backups[0].snapshots[0].id.clone();
 
@@ -1391,7 +1416,8 @@ mod tests {
         fs::write(src.join("sub/notes.txt"), "old").unwrap();
         fs::write(src.join("same.txt"), "same").unwrap();
         let mut mgr = manager(root);
-        let view = mgr.add_backup("n".into(), text(&src), text(&drive), BackupSchedule::Manual).unwrap();
+        let view =
+            mgr.add_backup("n".into(), text(&src), text(&drive), BackupSchedule::Manual, None).unwrap();
         let job = view.backups[0].id.clone();
         let snap = mgr.run_backup(&job).unwrap().backups[0].snapshots[0].id.clone();
         // Same length and time as before, so only the content tells them apart.
@@ -1463,7 +1489,8 @@ mod tests {
         // The person backs up a folder in the mirror, edits it, and restores it.
         let mut mgr = manager(&root);
         let docs = dst.join("docs");
-        let view = mgr.add_backup("n".into(), text(&docs), text(&drive), BackupSchedule::Manual).unwrap();
+        let view =
+            mgr.add_backup("n".into(), text(&docs), text(&drive), BackupSchedule::Manual, None).unwrap();
         let job = view.backups[0].id.clone();
         let snap = mgr.run_backup(&job).unwrap().backups[0].snapshots[0].id.clone();
         fs::write(docs.join("notes.txt"), "edited").unwrap();
@@ -1592,7 +1619,8 @@ mod tests {
         same(&root.join("mirror"), 0o710);
 
         let mut mgr = manager(&root);
-        let view = mgr.add_backup("n".into(), text(&src), text(&drive), BackupSchedule::Manual).unwrap();
+        let view =
+            mgr.add_backup("n".into(), text(&src), text(&drive), BackupSchedule::Manual, None).unwrap();
         let job = view.backups[0].id.clone();
         let snap = mgr.run_backup(&job).unwrap().backups[0].snapshots[0].clone();
         same(&Path::new(&snap.path).join("files"), 0o710);
@@ -1657,13 +1685,23 @@ mod tests {
         fs::create_dir_all(&drive).unwrap();
         symlink(&outside, drive.join(SNAPSHOT_ROOT)).unwrap();
         let mut mgr = manager(&root);
-        let view = mgr.add_backup("n".into(), text(&src), text(&drive), BackupSchedule::Manual).unwrap();
+        let view =
+            mgr.add_backup("n".into(), text(&src), text(&drive), BackupSchedule::Manual, None).unwrap();
         let job = view.backups[0].id.clone();
         assert!(mgr.run_backup(&job).unwrap_err().contains("is a link"));
         untouched();
 
-        // A folder that became a link since the snapshot.
+        // The same one level down, where something looks like an unfinished snapshot.
         fs::remove_file(drive.join(SNAPSHOT_ROOT)).unwrap();
+        let elsewhere = root.join("elsewhere");
+        fs::create_dir_all(elsewhere.join("123/photos")).unwrap();
+        fs::create_dir_all(drive.join(SNAPSHOT_ROOT)).unwrap();
+        symlink(&elsewhere, drive.join(SNAPSHOT_ROOT).join(&job)).unwrap();
+        assert!(mgr.run_backup(&job).unwrap_err().contains("is a link"));
+        assert!(elsewhere.join("123/photos").exists());
+
+        // A folder that became a link since the snapshot.
+        fs::remove_file(drive.join(SNAPSHOT_ROOT).join(&job)).unwrap();
         let snap = mgr.run_backup(&job).unwrap().backups[0].snapshots[0].id.clone();
         fs::remove_dir_all(src.join("sub")).unwrap();
         symlink(&outside, src.join("sub")).unwrap();
@@ -1706,7 +1744,8 @@ mod tests {
             return; // Root reads everything.
         }
         let mut mgr = manager(&root);
-        let view = mgr.add_backup("n".into(), text(&src), text(&drive), BackupSchedule::Manual).unwrap();
+        let view =
+            mgr.add_backup("n".into(), text(&src), text(&drive), BackupSchedule::Manual, None).unwrap();
         let id = view.backups[0].id.clone();
         let view = mgr.run_backup(&id).unwrap();
         assert_eq!(view.backups[0].snapshots[0].file_count, 3);
@@ -1762,7 +1801,7 @@ mod tests {
         // A file where the drive folder should be fails every run.
         fs::write(&drive, "not a folder").unwrap();
         let mut mgr = manager(&root);
-        mgr.add_backup("n".into(), text(&src), text(&drive), BackupSchedule::Hourly).unwrap();
+        mgr.add_backup("n".into(), text(&src), text(&drive), BackupSchedule::Hourly, None).unwrap();
         mgr.mirrors.push(MirrorJob { auto_sync: true, ..mirror_job(&src, &drive) });
         mgr.tick();
         let first = (mgr.backups[0].backoff, mgr.mirrors[0].backoff);
@@ -1781,6 +1820,136 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
+    /// A manual job on `docs` that keeps `keep` snapshots, and the folder they are in.
+    fn keeping(root: &Path, keep: Option<u32>) -> (StorageManager, String, PathBuf) {
+        let (src, drive) = (root.join("docs"), root.join("drive"));
+        fs::create_dir_all(&src).unwrap();
+        fs::create_dir_all(&drive).unwrap();
+        for n in 0..4 {
+            fs::write(src.join(format!("{n}.txt")), "x").unwrap();
+        }
+        let mut mgr = manager(root);
+        let view =
+            mgr.add_backup("n".into(), text(&src), text(&drive), BackupSchedule::Manual, keep).unwrap();
+        let id = view.backups[0].id.clone();
+        let folder = drive.join(SNAPSHOT_ROOT).join(&id);
+        (mgr, id, folder)
+    }
+
+    fn snapshot_ids(mgr: &StorageManager) -> Vec<String> {
+        mgr.read().backups[0].snapshots.iter().map(|s| s.id.clone()).collect()
+    }
+
+    /// Gives a snapshot another age and size, as its manifest tells them.
+    fn rewrite(folder: &Path, id: &str, new_id: &str, files: u64) {
+        fs::rename(folder.join(id), folder.join(new_id)).unwrap();
+        let path = folder.join(new_id).join("manifest.json");
+        let mut manifest: SnapshotManifest = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        manifest.created_epoch = new_id.parse().unwrap();
+        manifest.file_count = files;
+        fs::write(path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+    }
+
+    /// Fills the job with snapshots named 1, 2, 3… of four files each.
+    fn age_snapshots(mgr: &mut StorageManager, id: &str, folder: &Path, count: u64) {
+        for n in 1..=count {
+            mgr.run_backup(id).unwrap();
+            let newest = snapshot_ids(mgr).into_iter().find(|s| s.parse::<u64>().unwrap() > 1_000).unwrap();
+            rewrite(folder, &newest, &n.to_string(), 4);
+        }
+    }
+
+    #[test]
+    fn only_the_newest_snapshots_are_kept() {
+        let root = tmp_dir("keep");
+        let (mut mgr, id, folder) = keeping(&root, None);
+        age_snapshots(&mut mgr, &id, &folder, 4);
+        assert_eq!(snapshot_ids(&mgr).len(), 4, "without a limit nothing is removed");
+
+        mgr.backups[0].keep = Some(3);
+        // Not this job's: another source, a link, and something the person put there.
+        let foreign = folder.join("0");
+        fs::create_dir_all(&foreign).unwrap();
+        let mut other: SnapshotManifest =
+            serde_json::from_slice(&fs::read(folder.join("1/manifest.json")).unwrap()).unwrap();
+        other.source = "/elsewhere".into();
+        fs::write(foreign.join("manifest.json"), serde_json::to_vec(&other).unwrap()).unwrap();
+        fs::create_dir_all(folder.join("my notes")).unwrap();
+
+        let view = mgr.run_backup(&id).unwrap();
+        let ids = snapshot_ids(&mgr);
+        assert_eq!(&ids[1..], ["4", "3", "0"], "{ids:?}");
+        assert!(
+            view.backups[0].last_status.contains("2 old snapshots removed"),
+            "{}",
+            view.backups[0].last_status
+        );
+        assert!(!folder.join("1").exists() && !folder.join("2").exists());
+        assert!(folder.join("my notes").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_nearly_empty_source_does_not_push_out_full_snapshots() {
+        let root = tmp_dir("keep-full");
+        let (mut mgr, id, folder) = keeping(&root, Some(1));
+        age_snapshots(&mut mgr, &id, &folder, 1);
+        rewrite(&folder, "1", "2", 400);
+
+        let view = mgr.run_backup(&id).unwrap();
+        assert_eq!(view.backups[0].snapshots.len(), 2);
+        assert!(view.backups[0].last_status.contains("kept 1 older"), "{}", view.backups[0].last_status);
+
+        for n in 0..4 {
+            fs::remove_file(root.join("docs").join(format!("{n}.txt"))).unwrap();
+        }
+        assert!(mgr.run_backup(&id).unwrap_err().contains("source folder is empty"));
+        assert!(folder.join("2/files/0.txt").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn unfinished_snapshots_are_cleared_before_the_next_one() {
+        let root = tmp_dir("unfinished");
+        let (mut mgr, id, folder) = keeping(&root, None);
+        mgr.run_backup(&id).unwrap();
+        let good = folder.join(&snapshot_ids(&mgr)[0]);
+        fs::create_dir_all(folder.join("123/files")).unwrap();
+        fs::create_dir_all(folder.join("124-2/files")).unwrap();
+        // A damaged list is not an unfinished snapshot, and neither is a folder with another name.
+        fs::create_dir_all(folder.join("125")).unwrap();
+        fs::write(folder.join("125/manifest.json"), "damaged").unwrap();
+        fs::create_dir_all(folder.join("my notes")).unwrap();
+        std::os::unix::fs::symlink(root.join("docs"), folder.join("126")).unwrap();
+
+        mgr.run_backup(&id).unwrap();
+        assert!(!folder.join("123").exists() && !folder.join("124-2").exists());
+        assert!(good.exists() && folder.join("125").exists() && folder.join("my notes").exists());
+        assert!(root.join("docs/0.txt").exists() && folder.join("126").is_symlink());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_backup_that_cannot_fit_is_not_started() {
+        let root = tmp_dir("space");
+        let (mut mgr, id, folder) = keeping(&root, Some(1));
+        // Takes no space here, but its full size in a copy.
+        File::create(root.join("docs/huge.img")).unwrap().set_len(1 << 42).unwrap();
+        let probe = |name: &str| {
+            File::options().read(true).write(true).create(true).truncate(true).open(root.join(name)).unwrap()
+        };
+        if try_clone(&probe("one"), &probe("two")) {
+            mgr.run_backup(&id).unwrap(); // Clones take no space.
+        } else {
+            assert!(mgr.run_backup(&id).unwrap_err().contains("not enough space"));
+            assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
+        }
+        assert!(mgr
+            .add_backup("z".into(), text(&root.join("docs")), "/z".into(), BackupSchedule::Manual, Some(0))
+            .is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn two_snapshots_in_one_second_stay_separate() {
         let root = tmp_dir("same-second");
@@ -1789,7 +1958,8 @@ mod tests {
         fs::create_dir_all(&drive).unwrap();
         fs::write(src.join("a.txt"), "a").unwrap();
         let mut mgr = manager(&root);
-        let view = mgr.add_backup("n".into(), text(&src), text(&drive), BackupSchedule::Manual).unwrap();
+        let view =
+            mgr.add_backup("n".into(), text(&src), text(&drive), BackupSchedule::Manual, None).unwrap();
         let job = view.backups[0].id.clone();
 
         mgr.run_backup(&job).unwrap();
@@ -1811,7 +1981,8 @@ mod tests {
             return; // Running as root, so nothing can be made unreadable.
         }
         let mut mgr = manager(&root);
-        let view = mgr.add_backup("n".into(), text(&src), text(&drive), BackupSchedule::Manual).unwrap();
+        let view =
+            mgr.add_backup("n".into(), text(&src), text(&drive), BackupSchedule::Manual, None).unwrap();
         let job = view.backups[0].id.clone();
 
         assert!(mgr.run_backup(&job).is_err());

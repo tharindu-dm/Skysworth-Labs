@@ -424,6 +424,8 @@ export interface BackupJob {
   source: string;
   target: string;
   schedule: BackupSchedule;
+  /** How many snapshots to keep; all of them without it. */
+  keep: number | null;
   last_run_epoch: number | null;
   last_status: string;
   backoff: Backoff;
@@ -451,7 +453,7 @@ export type StorageCommand =
     }
   | { cmd: "remove_mirror_job"; id: string }
   | { cmd: "run_mirror_job"; id: string; accept?: MirrorReview | null }
-  | { cmd: "add_backup_job"; name: string; source: string; target: string; schedule: BackupSchedule }
+  | { cmd: "add_backup_job"; name: string; source: string; target: string; schedule: BackupSchedule; keep?: number | null }
   | { cmd: "remove_backup_job"; id: string }
   | { cmd: "run_backup_job"; id: string }
   | { cmd: "restore_snapshot"; job_id: string; snapshot_id: string; destination: string | null; overwrite: boolean };
