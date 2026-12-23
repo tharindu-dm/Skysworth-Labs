@@ -1,14 +1,13 @@
 //! Max fan and the cool power limit. What was there before is saved, so any later start can put it back.
 use crate::restore_fans;
 use serde::{Deserialize, Serialize};
-use skysworthlabs_common::root::{FanMode, COOL_LONG_UW, COOL_SHORT_UW};
+use skysworthlabs_common::root::{fan_switches, FanMode, COOL_LONG_UW, COOL_SHORT_UW};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
 const ZONES: &[&str] = &["class/powercap/intel-rapl:0", "class/powercap/intel-rapl-mmio:0"];
 const SAVED: &str = "power.json";
-pub const FAN_CHIPS: &[&str] = &["hp", "asus-nb-wmi", "thinkpad", "dell_smm", "acer", "lenovo_legion"];
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 struct Limits {
@@ -177,17 +176,19 @@ impl Power {
     }
 
     fn write_max(&self) -> io::Result<()> {
+        let switches = fan_switches(&self.sys);
+        self.need_fan(!switches.is_empty())?;
         let mut found = false;
-        for entry in fs::read_dir(self.sys.join("class/hwmon")).into_iter().flatten().flatten() {
-            let name = fs::read_to_string(entry.path().join("name")).unwrap_or_default();
-            if FAN_CHIPS.contains(&name.trim()) {
-                let path = entry.path().join("pwm1_enable");
-                if path.exists() {
-                    fs::write(&path, "0").map_err(|e| context(&path, e))?;
-                    found = true;
-                }
+        for (path, chip) in switches {
+            if let Some(max) = chip.max {
+                fs::write(&path, max).map_err(|e| context(&path, e))?;
+                found = true;
             }
         }
-        self.need_fan(found)
+        if found {
+            Ok(())
+        } else {
+            Err(io::Error::new(io::ErrorKind::Unsupported, "this fan driver has no full speed setting"))
+        }
     }
 }

@@ -8,7 +8,9 @@ pub mod ruleset;
 use network::Network;
 use power::Power;
 use serde::Deserialize;
-use skysworthlabs_common::root::{RootCommand, RootRequest, RootResponse, RootStatus, ROOT_PROTOCOL_VERSION};
+use skysworthlabs_common::root::{
+    fan_switches, RootCommand, RootRequest, RootResponse, RootStatus, ROOT_PROTOCOL_VERSION,
+};
 use skysworthlabs_common::{read_message, write_message};
 use std::fs;
 use std::io;
@@ -171,17 +173,7 @@ pub fn restore_fans_with(
     if targets.exists() {
         writes.push((targets, "0 0"));
     }
-    if let Ok(entries) = fs::read_dir(sys.join("class/hwmon")) {
-        for entry in entries.flatten() {
-            let name = fs::read_to_string(entry.path().join("name")).unwrap_or_default();
-            if power::FAN_CHIPS.contains(&name.trim()) {
-                let path = entry.path().join("pwm1_enable");
-                if path.exists() {
-                    writes.push((path, "2"));
-                }
-            }
-        }
-    }
+    writes.extend(fan_switches(sys).into_iter().map(|(path, chip)| (path, chip.auto)));
     let mut actions = Vec::new();
     let mut failure = None;
     for (path, value) in writes {

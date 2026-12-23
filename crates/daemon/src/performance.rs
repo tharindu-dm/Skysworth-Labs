@@ -1,22 +1,14 @@
 //! The laptop's readings and modes. Sensors are read here; changes that need root go to the root service.
 use crate::{dbus, root_client, vitals};
 use serde::{Deserialize, Serialize};
-use skysworthlabs_common::root::{FanMode, RootCommand, COOL_LONG_UW};
+use skysworthlabs_common::root::{fan_switches, FanMode, RootCommand, COOL_LONG_UW, FAN_CHIPS};
 use skysworthlabs_common::{PerfMode, Performance};
 use std::fs;
 use std::path::PathBuf;
 
-const FAN_HWMON_CHIPS: &[&str] = &[
-    "hp",
-    "asus-nb-wmi",
-    "thinkpad",
-    "dell_smm",
-    "acer",
-    "lenovo_legion",
-    "nct6775",
-    "it87",
-    "asus-ec-sensors",
-];
+/// Chips whose fan speeds are only shown, by the start of their name: desktop boards (each model of
+/// nct6775 and it87 has its own name) and Legion laptops.
+const READ_ONLY_FANS: &[&str] = &["nct6", "it8", "asusec", "legion_hwmon"];
 
 /// The desktop's power profiles.
 pub trait Profiles: Send {
@@ -60,19 +52,14 @@ impl Laptop {
         Self { sys, saved, root, profiles }
     }
 
-    /// The folder of the first matching sensor chip in `names`.
-    fn hwmon_any(&self, names: &[&str]) -> Option<PathBuf> {
-        let entries: Vec<PathBuf> =
-            fs::read_dir(self.sys.join("class/hwmon")).ok()?.flatten().map(|e| e.path()).collect();
-        for chip in names {
-            if let Some(dir) = entries
-                .iter()
-                .find(|path| fs::read_to_string(path.join("name")).is_ok_and(|n| n.trim() == *chip))
-            {
-                return Some(dir.clone());
-            }
-        }
-        None
+    /// The folder of the first chip that shows fan speeds but has no switch.
+    fn read_only_fans(&self) -> Option<PathBuf> {
+        let folders = fs::read_dir(self.sys.join("class/hwmon")).ok()?.flatten().map(|e| e.path());
+        folders.filter(|dir| dir.join("fan1_input").exists() || dir.join("fan2_input").exists()).find(|dir| {
+            let name = fs::read_to_string(dir.join("name")).unwrap_or_default();
+            READ_ONLY_FANS.iter().any(|start| name.starts_with(start))
+                || FAN_CHIPS.iter().any(|chip| chip.name == name.trim())
+        })
     }
 
     fn limit_uw(&self) -> Option<u64> {
@@ -81,7 +68,10 @@ impl Laptop {
     }
 
     pub fn read(&mut self) -> Performance {
-        let fans = self.hwmon_any(FAN_HWMON_CHIPS);
+        let switch = fan_switches(&self.sys).into_iter().next();
+        let chip = switch.as_ref().map(|(_, chip)| *chip);
+        let fans =
+            switch.and_then(|(path, _)| path.parent().map(Into::into)).or_else(|| self.read_only_fans());
         let fan_value = |file: &str| fans.as_ref().and_then(|dir| number(dir.join(file)));
         let limit = self.limit_uw();
         let power_profile = self.profiles.get().ok();
@@ -103,12 +93,16 @@ impl Laptop {
                 .filter_map(|file| fan_value(file))
                 .map(|rpm| rpm as u32)
                 .collect(),
-            fan: match fan_value("pwm1_enable") {
-                Some(0) => Some(FanMode::Max),
-                Some(2) => Some(FanMode::Auto),
-                _ => None,
-            },
-            fan_control: fans.as_ref().is_some_and(|dir| dir.join("pwm1_enable").exists()),
+            fan: chip.zip(fan_value("pwm1_enable")).and_then(|(chip, now)| {
+                let now = Some(now.to_string());
+                if now.as_deref() == chip.max {
+                    Some(FanMode::Max)
+                } else {
+                    (now.as_deref() == Some(chip.auto)).then_some(FanMode::Auto)
+                }
+            }),
+            fan_control: chip.is_some(),
+            fan_max: chip.is_some_and(|chip| chip.max.is_some()),
             mode,
             power_profile,
             limit_w: limit.map(|l| (l / 1_000_000) as u32),

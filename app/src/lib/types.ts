@@ -71,6 +71,8 @@ export interface Performance {
   fans_rpm: readonly number[];
   fan: FanMode | null;
   fan_control: boolean;
+  /** Whether the fans can also be set to full speed. */
+  fan_max: boolean;
   mode: PerfMode | null;
   power_profile?: string | null;
   limit_w: number | null;

@@ -36,7 +36,7 @@
   });
 
   const modes = $derived(modeOptions(now?.root ?? null));
-  const fans = $derived(fanOptions(now?.root ?? null, now?.fan_control ?? false, chassis));
+  const fans = $derived(fanOptions(now?.root ?? null, now?.fan_control ?? false, chassis, now?.fan_max ?? true));
 </script>
 
 {#if error}<p class="banner" role="alert">{error}</p>{/if}

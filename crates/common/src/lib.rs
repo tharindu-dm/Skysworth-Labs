@@ -383,6 +383,9 @@ pub struct Performance {
     pub fans_rpm: Vec<u32>,
     pub fan: Option<root::FanMode>,
     pub fan_control: bool,
+    /// Whether the fans can also be set to full speed.
+    #[serde(default)]
+    pub fan_max: bool,
     pub mode: Option<PerfMode>,
     /// Raw active profile reported by `power-profiles-daemon` (`performance`, `balanced`, `power-saver`).
     #[serde(default)]

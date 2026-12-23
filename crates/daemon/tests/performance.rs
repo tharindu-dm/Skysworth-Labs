@@ -122,6 +122,7 @@ fn readings_come_from_the_machine() {
             fans_rpm: vec![3199, 2722],
             fan: Some(FanMode::Auto),
             fan_control: true,
+            fan_max: true,
             mode: Some(PerfMode::Balanced),
             power_profile: Some("balanced".into()),
             limit_w: Some(45),
@@ -138,6 +139,35 @@ fn absent_sensors_and_root_are_reported_not_invented() {
     assert_eq!((seen.cpu_c, seen.fan, seen.limit_w), (None, None, None));
     assert!(seen.fans_rpm.is_empty());
     assert_eq!(seen.root.as_deref(), Some(NOT_INSTALLED));
+}
+
+#[test]
+fn fan_controls_match_what_the_driver_can_do() {
+    // Name, value of pwm1_enable, then what is offered and shown.
+    for (chip, value, control, max, fan) in [
+        ("hp", "0", true, true, Some(FanMode::Max)),
+        ("asus", "2", true, true, Some(FanMode::Auto)),
+        ("dell_smm", "2", true, false, Some(FanMode::Auto)),
+        // Desktop boards: speeds only. Their "0" and "2" mean something else.
+        ("nct6798", "0", false, false, None),
+        ("it8689", "2", false, false, None),
+        ("asusec", "2", false, false, None),
+        ("legion_hwmon", "2", false, false, None),
+    ] {
+        let machine = Machine::new();
+        machine.sensors("45000000");
+        machine.put("class/hwmon/hwmon4/name", chip);
+        machine.put("class/hwmon/hwmon4/pwm1_enable", value);
+        let seen = read(&mut machine.service(machine.root("\"done\"\n")));
+        assert_eq!(seen.fans_rpm, [3199, 2722], "{chip}");
+        assert_eq!((seen.fan_control, seen.fan_max, seen.fan), (control, max, fan), "{chip}");
+    }
+    // Some HP models show speeds without the switch.
+    let machine = Machine::new();
+    machine.sensors("45000000");
+    fs::remove_file(machine.dir.join("sys/class/hwmon/hwmon4/pwm1_enable")).unwrap();
+    let seen = read(&mut machine.service(machine.root("\"done\"\n")));
+    assert_eq!((seen.fans_rpm.len(), seen.fan_control, seen.fan_max), (2, false, false));
 }
 
 #[test]

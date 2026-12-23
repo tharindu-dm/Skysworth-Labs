@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io;
 use std::os::unix::net::UnixStream;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub const ROOT_PROTOCOL_VERSION: u32 = 1;
@@ -112,6 +112,38 @@ pub struct AppUsage {
 pub enum FanMode {
     Auto,
     Max,
+}
+
+/// A laptop fan driver, by its hwmon name, and what its `pwm1_enable` takes for each mode.
+#[derive(Debug, PartialEq, Eq)]
+pub struct FanChip {
+    pub name: &'static str,
+    pub auto: &'static str,
+    /// Not every driver can switch to full speed.
+    pub max: Option<&'static str>,
+}
+
+/// Values from the kernel drivers: hp-wmi, asus-wmi, thinkpad_acpi, acer-wmi and dell-smm-hwmon.
+pub const FAN_CHIPS: &[FanChip] = &[
+    FanChip { name: "hp", auto: "2", max: Some("0") },
+    FanChip { name: "asus", auto: "2", max: Some("0") },
+    FanChip { name: "thinkpad", auto: "2", max: Some("0") },
+    FanChip { name: "acer", auto: "2", max: Some("0") },
+    // Refuses "0"; its "1" stops the automatic control at whatever speed the fan has.
+    FanChip { name: "dell_smm", auto: "2", max: None },
+];
+
+/// The fan drivers below `sys` that can be switched: each one's `pwm1_enable` and its entry.
+pub fn fan_switches(sys: &Path) -> Vec<(PathBuf, &'static FanChip)> {
+    let folders = std::fs::read_dir(sys.join("class/hwmon")).into_iter().flatten().flatten();
+    folders
+        .filter_map(|folder| {
+            let name = std::fs::read_to_string(folder.path().join("name")).ok()?;
+            let chip = FAN_CHIPS.iter().find(|chip| chip.name == name.trim())?;
+            let switch = folder.path().join("pwm1_enable");
+            switch.exists().then_some((switch, chip))
+        })
+        .collect()
 }
 
 /// The cool setting's long and short power limits, in microwatts.

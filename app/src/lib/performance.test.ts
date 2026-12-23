@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { fanOptions, modeOptions, readings } from "./performance";
 
-const full = { cpu_c: 71, fans_rpm: [3199, 2722], fan: "auto", fan_control: true, mode: "cool", limit_w: 25, root: null } as const;
+const full = { cpu_c: 71, fans_rpm: [3199, 2722], fan: "auto", fan_control: true, fan_max: true, mode: "cool", limit_w: 25, root: null } as const;
 
 describe("performance", () => {
   it("writes the readings with their units", () => {
@@ -18,7 +18,7 @@ describe("performance", () => {
   });
 
   it("says when a reading is not available instead of showing zero", () => {
-    const empty = { cpu_c: null, fans_rpm: [], fan: null, fan_control: false, mode: null, limit_w: null, root: null };
+    const empty = { cpu_c: null, fans_rpm: [], fan: null, fan_control: false, fan_max: false, mode: null, limit_w: null, root: null };
     expect(readings(empty).map((r) => [r.label, r.value])).toEqual([
       ["Processor", "Not available"],
       ["Fans", "Not available"],
@@ -32,5 +32,6 @@ describe("performance", () => {
     expect(blocked(modeOptions(null))).toEqual([]);
     expect(blocked(modeOptions("not installed"))).toEqual(["cool"]);
     expect(blocked(fanOptions("not installed"))).toEqual(["auto", "max"]);
+    expect(blocked(fanOptions(null, true, "laptop", false))).toEqual(["max"]);
   });
 });

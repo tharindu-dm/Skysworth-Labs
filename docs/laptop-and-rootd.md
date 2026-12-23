@@ -4,7 +4,7 @@
 
 - **Power Profiles:** Reads and switches `Balanced` / `Performance` via `net.hadess.PowerProfiles` (`power-profiles-daemon`).
 - **Cool Mode (25 W RAPL Cap):** On Intel systems exposing `/sys/class/powercap/intel-rapl:0`, `skysworthlabs-rootd` backs up original PL1/PL2 limits and applies a 25 W cap, restoring originals on disable, service stop, or restart.
-- **Fan Control (Optional HP WMI):** Detects `hwmon` chip `hp` (`pwm1_enable`) for `Auto` / `Max` fan mode. On non-HP laptops without `hp-wmi`, `fan_control` is reported as `false` and the UI disables HP-specific fan controls cleanly.
+- **Fan Control:** Switches `pwm1_enable` between `Auto` and `Max` for the kernel drivers `hp`, `asus`, `thinkpad`, `acer` and `dell_smm` (Dell: `Auto` only, its driver has no full speed setting). The names and values are in `FAN_CHIPS` (`crates/common/src/root.rs`), taken from the kernel source; only `hp` has been tested on hardware. ThinkPads also need `thinkpad_acpi` loaded with `fan_control=1`. Desktop boards and Legion laptops show fan speeds only.
 
 ## Per-App Network Center (`crates/rootd/src/network.rs`)
 
