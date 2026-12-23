@@ -1,5 +1,5 @@
 //! Room for snapshots: whether the next one fits, and which old ones can go.
-use super::{statvfs_usage, try_clone, SnapshotManifest};
+use super::{statvfs_usage, try_clone, SnapshotManifest, Taken};
 use skysworthlabs_common::BackupJob;
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -7,7 +7,7 @@ use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-const MANIFEST: &str = "manifest.json";
+pub(super) const MANIFEST: &str = "manifest.json";
 
 /// Refuses a snapshot of `src` that does not fit on the drive `snap_dir` is on.
 pub(super) fn check_space(src: &Path, snap_dir: &Path) -> Result<(), String> {
@@ -75,9 +75,10 @@ pub(super) fn clear_unfinished(job_dir: &Path) {
     }
 }
 
-/// Removes all but the newest `keep` snapshots, counting `newest`, which was just made with `files`
-/// files. One with more than twice as many stays: the source may have lost what it holds.
-pub(super) fn remove_old(job: &BackupJob, keep: u32, newest: &Path, files: u64) -> String {
+/// Removes all but the newest `keep` snapshots, counting `newest`, which was just made and holds
+/// `taken`. One with more than twice as many files stays: the source may have lost what it holds. So
+/// does the last one with something that could not be read this time.
+pub(super) fn remove_old(job: &BackupJob, keep: u32, newest: &Path, taken: &Taken) -> String {
     let Some(job_dir) = newest.parent() else { return String::new() };
     let mut old: Vec<(PathBuf, SnapshotManifest)> = folders(job_dir)
         .filter(|(path, _)| path != newest)
@@ -89,13 +90,13 @@ pub(super) fn remove_old(job: &BackupJob, keep: u32, newest: &Path, files: u64) 
         .collect();
     old.sort_by_key(|(_, m)| std::cmp::Reverse(m.created_epoch));
 
+    let last: Vec<usize> = taken.unread.iter().filter_map(|rel| last_with(rel, &old)).collect();
     let (mut removed, mut held) = (0, 0);
-    for (path, manifest) in old.into_iter().skip(keep.saturating_sub(1) as usize) {
-        if manifest.file_count > files.saturating_mul(2) {
+    for (n, (path, manifest)) in old.iter().enumerate().skip(keep.saturating_sub(1) as usize) {
+        if manifest.file_count > taken.files.saturating_mul(2) || last.contains(&n) {
             held += 1;
         // Without its manifest a half-removed one is not listed, and is cleared next time.
-        } else if fs::remove_file(path.join(MANIFEST)).is_ok() {
-            let _ = fs::remove_dir_all(path);
+        } else if fs::remove_file(path.join(MANIFEST)).is_ok() && fs::remove_dir_all(path).is_ok() {
             removed += 1;
         }
     }
@@ -104,9 +105,17 @@ pub(super) fn remove_old(job: &BackupJob, keep: u32, newest: &Path, files: u64) 
         note += &format!("; {removed} old snapshot{} removed", if removed == 1 { "" } else { "s" });
     }
     if held > 0 {
-        note += &format!("; kept {held} older with far more files");
+        note += &format!("; kept {held} older with files that are missing now");
     }
     note
+}
+
+/// The newest of the `old` snapshots that holds all of `rel`, or else the newest with a part of it.
+fn last_with(rel: &Path, old: &[(PathBuf, SnapshotManifest)]) -> Option<usize> {
+    let has = |(path, _): &(PathBuf, SnapshotManifest)| path.join("files").join(rel).exists();
+    let whole =
+        |(_, m): &(PathBuf, SnapshotManifest)| !m.left_out.iter().any(|p| Path::new(p).starts_with(rel));
+    old.iter().position(|s| has(s) && whole(s)).or_else(|| old.iter().position(has))
 }
 
 /// The real folders in `dir`, leaving out links, and their names.

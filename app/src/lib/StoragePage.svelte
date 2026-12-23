@@ -291,7 +291,7 @@
                 <ul class="snaps">
                   {#each listing === b.id ? b.snapshots : b.snapshots.slice(0, 5) as s (s.id)}
                     <li>
-                      <span class="sub">{formatEpoch(s.created_epoch)} · {s.file_count} files ({formatBytes(s.total_bytes)})</span>
+                      <span class="sub">{formatEpoch(s.created_epoch)} · {s.file_count} files ({formatBytes(s.total_bytes)}){s.left_out ? ` · ${s.left_out} could not be read` : ""}</span>
                       <span class="job-actions">
                         <button disabled={busy} title="Puts the files in a new folder near {b.source} and changes nothing else"
                           onclick={() => run(restore(b.id, s.id, false))}>Restore to new folder</button>

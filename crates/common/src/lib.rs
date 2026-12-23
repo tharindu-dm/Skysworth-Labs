@@ -501,6 +501,9 @@ pub struct BackupSnapshot {
     pub created_epoch: u64,
     pub file_count: u64,
     pub total_bytes: u64,
+    /// Files and folders that could not be read.
+    #[serde(default)]
+    pub left_out: u64,
     pub path: String,
 }
 
