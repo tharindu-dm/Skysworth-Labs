@@ -28,5 +28,6 @@ Jobs are saved in `storage.json` in the Skysworth Labs data folder. If that file
    - Snapshots in `StrikeLabs-Backups/` (the project's earlier name) are still listed, restored and never pruned. New ones go to `SkysworthLabs-Backups/`.
    - **Restore to new folder** puts a snapshot beside the source as `<source>-restored-<timestamp>` and changes nothing else.
    - **Restore in place** asks first, then puts the snapshot's files back into the source. The current version of every file it replaces is kept in `<source>-replaced-<timestamp>`, and files added since the snapshot stay.
+   - Both folders are private to you. They go inside the source instead (`restored-<timestamp>`, `replaced-<timestamp>`) if beside it is another drive or a folder you may not write to, such as `/home`. The next backup then includes them, so move or delete them when you are done.
    - Old snapshots are never removed automatically, so watch the free space on the target.
    - Symlinks and file ownership are not backed up.
