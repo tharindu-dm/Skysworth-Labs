@@ -3,6 +3,7 @@ mod mirror;
 mod retention;
 
 use crate::dbus::{read_udisks_health, udisks_eject, udisks_mount};
+use crate::saved::{self, write_whole};
 use serde::{Deserialize, Serialize};
 use skysworthlabs_common::{
     Backoff, BackupJob, BackupSchedule, BackupSnapshot, MirrorJob, MirrorReview, StorageDrive,
@@ -1102,41 +1103,11 @@ fn refuse_link(path: &Path) -> io::Result<()> {
 }
 
 fn load_config(path: &Path) -> SavedConfig {
-    let read = fs::read_to_string(path);
-    if matches!(&read, Err(e) if e.kind() == io::ErrorKind::NotFound) {
-        return SavedConfig::default();
-    }
-    let saved = read.ok().and_then(|text| serde_json::from_str::<SavedConfig>(&text).ok());
-    if let Some(saved) = saved.filter(|s| s.schema == SCHEMA) {
-        return saved;
-    }
-    // The next save would replace it, so move it out of the way first.
-    let mut name = path.as_os_str().to_owned();
-    name.push(format!(".bad-{}", now_epoch()));
-    match fs::rename(path, &name) {
-        Ok(()) => eprintln!("storage jobs could not be read; the file is now {}", name.to_string_lossy()),
-        Err(e) => eprintln!("storage jobs could not be read or set aside: {e}"),
-    }
-    SavedConfig::default()
+    saved::load(path, |s: &SavedConfig| s.schema == SCHEMA).ok().flatten().unwrap_or_default()
 }
 
 fn save_config(path: &Path, mirrors: &[MirrorJob], backups: &[BackupJob]) -> io::Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let data = SavedConfig { schema: SCHEMA, mirrors: mirrors.to_vec(), backups: backups.to_vec() };
-    write_whole(path, &serde_json::to_vec_pretty(&data)?)
-}
-
-/// Writes a file so that it is either the old one or the new one, never a part.
-fn write_whole(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let tmp = path.with_extension("tmp");
-    // Made anew, so a link left under that name is not written through.
-    let _ = fs::remove_file(&tmp);
-    let mut file = File::create_new(&tmp)?;
-    io::Write::write_all(&mut file, bytes)?;
-    file.sync_all()?;
-    fs::rename(tmp, path)
+    saved::save(path, &SavedConfig { schema: SCHEMA, mirrors: mirrors.to_vec(), backups: backups.to_vec() })
 }
 
 #[cfg(test)]

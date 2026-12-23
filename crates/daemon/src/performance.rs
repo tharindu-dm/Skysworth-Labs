@@ -1,5 +1,5 @@
 //! The laptop's readings and modes. Sensors are read here; changes that need root go to the root service.
-use crate::{dbus, root_client, vitals};
+use crate::{dbus, root_client, saved, vitals};
 use serde::{Deserialize, Serialize};
 use skysworthlabs_common::root::{fan_switches, FanMode, RootCommand, RootStatus, COOL_LONG_UW, FAN_CHIPS};
 use skysworthlabs_common::{PerfMode, Performance};
@@ -189,15 +189,8 @@ impl Laptop {
     }
 
     fn save(&self, mode: PerfMode) -> Result<(), String> {
-        let write = || -> std::io::Result<()> {
-            if let Some(dir) = self.saved.parent() {
-                fs::create_dir_all(dir)?;
-            }
-            let part = self.saved.with_extension("part");
-            fs::write(&part, serde_json::to_vec(&Saved { mode })?)?;
-            fs::rename(&part, &self.saved)
-        };
-        write().map_err(|e| format!("The mode is set but could not be saved: {e}"))
+        saved::save(&self.saved, &Saved { mode })
+            .map_err(|e| format!("The mode is set but could not be saved: {e}"))
     }
 }
 

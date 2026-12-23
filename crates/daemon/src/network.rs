@@ -1,5 +1,5 @@
 //! Network Center's choices: kept here, applied by the root service.
-use crate::root_client;
+use crate::{root_client, saved};
 use skysworthlabs_common::root::{AppRule, Link, NetConfig, NetState, RootCommand, RootResponse};
 use skysworthlabs_common::NetworkView;
 use std::collections::{BTreeMap, HashMap};
@@ -15,18 +15,17 @@ pub struct Center {
     names: HashMap<String, Option<String>>,
     /// Why the saved choices could not be applied the last time they were sent again.
     failed: Option<String>,
+    /// Said until a new choice is saved: the file with the earlier ones was damaged.
+    lost: Option<String>,
 }
 
 impl Center {
     pub fn new(saved: PathBuf, root: PathBuf, data: Vec<PathBuf>) -> Self {
-        let config = match fs::read(&saved) {
-            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
-                eprintln!("ignoring unreadable {}: {e}", saved.display());
-                NetConfig::default()
-            }),
-            Err(_) => NetConfig::default(),
-        };
-        Self { saved, root, data, config, names: HashMap::new(), failed: None }
+        let loaded = saved::load(&saved, |_: &NetConfig| true);
+        let lost =
+            loaded.as_ref().err().map(|e| format!("Your choices were lost, please make them again: {e}"));
+        let config = loaded.ok().flatten().unwrap_or_default();
+        Self { saved, root, data, config, names: HashMap::new(), failed: None, lost }
     }
 
     fn state(&self) -> Result<NetState, String> {
@@ -45,6 +44,9 @@ impl Center {
         if let Some(state) = state.as_mut().filter(|s| self.config.enabled && !s.enabled) {
             let why = self.failed.as_ref().map(|e| format!("Network Center is not running: {e}"));
             state.error = why.or(Some("Network Center is not running yet; trying again.".into()));
+        }
+        if let (Some(state), Some(lost)) = (state.as_mut(), &self.lost) {
+            state.error = Some(lost.clone());
         }
         let running = state.iter().flat_map(|s| &s.apps).map(|a| &a.id);
         let ids: Vec<String> = running.chain(self.config.apps.keys()).cloned().collect();
@@ -87,7 +89,7 @@ impl Center {
     /// Brings the root service back in line after either side restarted.
     pub fn reapply(&mut self) -> Result<(), String> {
         // Never used: leave the root service asleep.
-        if !self.saved.exists() {
+        if !self.saved.exists() && self.lost.is_none() {
             return Ok(());
         }
         let result = self.state().and_then(|state| {
@@ -115,15 +117,8 @@ impl Center {
     }
 
     fn keep(&mut self, config: NetConfig) -> Result<(), String> {
-        let write = || -> std::io::Result<()> {
-            if let Some(dir) = self.saved.parent() {
-                fs::create_dir_all(dir)?;
-            }
-            let part = self.saved.with_extension("part");
-            fs::write(&part, serde_json::to_vec(&config)?)?;
-            fs::rename(&part, &self.saved)
-        };
-        write().map_err(|e| format!("Could not save the network choices: {e}"))?;
+        saved::save(&self.saved, &config).map_err(|e| format!("Could not save the network choices: {e}"))?;
+        self.lost = None;
         self.config = config;
         Ok(())
     }
