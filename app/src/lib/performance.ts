@@ -35,11 +35,21 @@ export function modeOptions(root: string | null): Option<PerfMode>[] {
   ];
 }
 
-export function fanOptions(root: string | null, fanControl = true, chassis?: "laptop" | "desktop" | "unknown"): Option<FanMode>[] {
+export function fanOptions(
+  root: string | null,
+  fanControl = true,
+  chassis?: "laptop" | "desktop" | "unknown",
+  fanMax = true,
+): Option<FanMode>[] {
   const disabled = root !== null || !fanControl;
   const host = chassis === "desktop" ? "system's" : "laptop's";
   return [
     { id: "auto", label: "Auto", about: `The ${host} firmware controls the fans.`, disabled },
-    { id: "max", label: "Max", about: "Runs fans at full speed.", disabled },
+    {
+      id: "max",
+      label: "Max",
+      about: fanMax || !fanControl ? "Runs fans at full speed." : "This laptop's fan driver has no full speed setting.",
+      disabled: disabled || !fanMax,
+    },
   ];
 }

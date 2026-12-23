@@ -104,6 +104,35 @@ fn max_fan_is_kept_until_auto() {
 }
 
 #[test]
+fn each_driver_gets_only_values_it_accepts() {
+    // `asus` and `dell_smm` are the names the kernel gives these drivers.
+    for (chip, max) in [("asus", Some("0")), ("thinkpad", Some("0")), ("acer", Some("0")), ("dell_smm", None)]
+    {
+        let machine = Machine::new();
+        machine.put("class/hwmon/hwmon4/name", chip);
+        let mut power = machine.power();
+        let asked = power.set_fan(FanMode::Max);
+        match max {
+            Some(value) => assert_eq!(machine.get(PWM), value, "{chip}"),
+            None => {
+                assert!(asked.unwrap_err().to_string().contains("full speed"), "{chip}");
+                assert_eq!(machine.get(PWM), "2", "{chip}: nothing was written");
+            }
+        }
+        machine.put(PWM, "1\n");
+        power.set_fan(FanMode::Auto).unwrap();
+        assert_eq!(machine.get(PWM), "2", "{chip}");
+    }
+    // A desktop board's sensor chip is read, never switched.
+    let machine = Machine::new();
+    machine.put("class/hwmon/hwmon4/name", "nct6798");
+    machine.put(PWM, "5\n");
+    assert!(machine.power().set_fan(FanMode::Max).is_err());
+    assert!(machine.power().set_fan(FanMode::Auto).is_err());
+    assert_eq!(machine.get(PWM), "5");
+}
+
+#[test]
 fn a_missing_fan_driver_is_named() {
     let machine = Machine::new();
     fs::remove_dir_all(machine.sys.join("class/hwmon/hwmon4")).unwrap();
