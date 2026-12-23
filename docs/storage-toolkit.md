@@ -23,7 +23,7 @@ Jobs are saved in `storage.json` in the Skysworth Labs data folder. If that file
    - Jobs that only copy can share a target. One that also deletes asks whenever it would remove files while others are listed.
    - A run that would remove more than half of the mirror (and more than 10 files) also asks first, because that usually means the source is damaged or the wrong drive is mounted.
    - **Delete extra files (`delete_extra`)** removes everything in the target that the source does not have, including files you put there yourself after the first run. It is refused when the source is empty, also when that happens during a run, or when the target is `/`, your home folder, or a folder containing it. `SkysworthLabs-Backups` and `StrikeLabs-Backups` folders are kept, and so are the folders that a restore makes (see below).
-   - A link in the target where a folder should be stops the run, so nothing is written outside the folder you chose. The target folder itself may be a link.
+   - A link in the target where a folder should be stops the run, so nothing is written outside the folder you chose. The target folder itself may be a link. This is no protection from another user who may write to the target and changes it during a run.
    - Files and folders that cannot be read are left out and named in the job's status. Copies the mirror already has of them are kept.
    - Supports manual **Sync Now** and background **Auto-sync** intervals in `skysworthlabsd`.
 4. **Scheduled Backup & Restore (`BackupJob`):**
