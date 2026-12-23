@@ -9,7 +9,8 @@
 ## Per-App Network Center (`crates/rootd/src/network.rs`)
 
 - Uses `nftables` + cgroup v2 (`app.slice`) matching to route selected applications over Ethernet or Wi-Fi, block apps, and measure per-app upload/download byte counters.
-- Automatically pauses interface pinning when a VPN tunnel interface is active while preserving block rules and traffic counters.
+- Automatically pauses interface pinning while a VPN or tunnel carries IPv4 or IPv6 internet traffic, or while that cannot be ruled out. Block rules and traffic counters stay on.
+- App blocking is a convenience, not a security boundary: an app can reach the network for about a second after it starts, and a program that wants to can leave its group.
 
 ## Vitals & Storage Health (`crates/daemon/src/vitals.rs`)
 

@@ -438,13 +438,24 @@ impl Network {
             slot.get_or_insert(Uplink { name: name.into(), gateway, gateway6 });
         }
         // Asks the kernel which way internet traffic goes; nothing is sent.
-        let way = self.ip_list("-4", &["route", "get", "1.1.1.1"]).unwrap_or_default();
-        if let Some(name) = way.first().and_then(|r| r["dev"].as_str()) {
-            if self.kind(name).is_none() {
-                found.paused = Some(format!(
-                    "A VPN or tunnel ({name}) carries internet traffic, so link choices are paused."
-                ));
-            }
+        for (family, address, default) in
+            [("-4", "1.1.1.1", &routes), ("-6", "2606:4700:4700::1111", &routes6)]
+        {
+            let way = self.ip_list(family, &["route", "get", address]).unwrap_or_default();
+            let why = match way.first().and_then(|r| r["dev"].as_str()) {
+                Some(name) if self.kind(name).is_none() => {
+                    format!("A VPN or tunnel ({name}) carries internet traffic, so link choices are paused.")
+                }
+                // There is a connection, but something keeps it from being used. A route with a
+                // type leads nowhere, such as one that switches IPv6 off.
+                None if default.iter().any(|r| r["type"].is_null()) => {
+                    "Link choices are paused: the system cannot tell \
+                     which way internet traffic goes, so there may be a VPN."
+                        .into()
+                }
+                _ => continue,
+            };
+            found.paused.get_or_insert(why);
         }
         found
     }

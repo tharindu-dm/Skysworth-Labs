@@ -17,6 +17,10 @@ struct Kernel {
     default4: String,
     default6: String,
     internet_via: String,
+    /// Empty without IPv6.
+    internet6_via: String,
+    /// `ip` cannot tell which way traffic goes.
+    way_unknown: bool,
     rules: Vec<u32>,
     rules6: Vec<u32>,
     table: Option<String>,
@@ -44,7 +48,13 @@ impl Runner for Fake {
         match words.as_slice() {
             ["ip", "-j", "-4", "route", "show", "default"] => Ok(k.default4.clone()),
             ["ip", "-j", "-6", "route", "show", "default"] => Ok(k.default6.clone()),
-            ["ip", "-j", "-4", "route", "get", _] => Ok(format!("[{{\"dev\":\"{}\"}}]", k.internet_via)),
+            ["ip", "-j", family, "route", "get", _] => {
+                let via = if *family == "-4" { &k.internet_via } else { &k.internet6_via };
+                if k.way_unknown || via.is_empty() {
+                    return Err("RTNETLINK answers: Network is unreachable".into());
+                }
+                Ok(format!("[{{\"dev\":\"{via}\"}}]"))
+            }
             ["ip", "-j", family, "rule", "show"] => {
                 let list: Vec<String> =
                     k.family(family).iter().map(|p| format!("{{\"priority\":{p}}}")).collect();
@@ -129,6 +139,7 @@ impl Machine {
         k.default4 = r#"[{"dev":"wlan0","gateway":"192.168.1.1","metric":600},{"dev":"eno1","gateway":"192.168.1.1","metric":100}]"#.into();
         k.default6 = r#"[{"dev":"wlan0","gateway":"fe80::1","metric":600}]"#.into();
         k.internet_via = "eno1".into();
+        k.internet6_via = "wlan0".into();
         drop(k);
         machine
     }
@@ -309,6 +320,55 @@ fn a_vpn_pauses_link_choices_but_keeps_counting_and_blocking() {
     let table = machine.table();
     assert!(!table.contains("masquerade") && table.contains("reject") && table.contains("counter up_1"));
     assert!(machine.changes().iter().all(|c| !c.contains("rule add")));
+}
+
+#[test]
+fn a_vpn_for_ipv6_alone_pauses_link_choices_too() {
+    let machine = Machine::new();
+    let mut network = machine.network();
+    machine.kernel.lock().unwrap().internet6_via = "tun0".into();
+    network.set(config(&[("zen", Link::Wifi, false)])).unwrap();
+    assert!(network.status().paused.unwrap().contains("tun0"));
+    assert!(machine.changes().iter().all(|c| !c.contains("rule add")));
+}
+
+/// Sending an app past a VPN is worse than not honouring its link choice for a while.
+#[test]
+fn link_choices_pause_while_a_vpn_cannot_be_ruled_out() {
+    let machine = Machine::new();
+    let mut network = machine.network();
+    network.set(config(&[("zen", Link::Wifi, false)])).unwrap();
+    assert_eq!(network.status().paused, None);
+    machine.kernel.lock().unwrap().way_unknown = true;
+    network.tick();
+    assert!(network.status().paused.unwrap().contains("cannot tell"));
+    assert!(machine.kernel.lock().unwrap().rules.is_empty(), "rules left in place");
+    machine.kernel.lock().unwrap().way_unknown = false;
+    network.tick();
+    assert_eq!(network.status().paused, None);
+}
+
+#[test]
+fn no_connection_at_all_is_not_taken_for_a_vpn() {
+    let machine = Machine::new();
+    let mut network = machine.network();
+    let mut kernel = machine.kernel.lock().unwrap();
+    (kernel.default4, kernel.default6, kernel.way_unknown) = ("[]".into(), "[]".into(), true);
+    drop(kernel);
+    network.set(config(&[])).unwrap();
+    assert_eq!(network.status().paused, None);
+}
+
+#[test]
+fn ipv6_switched_off_with_a_route_is_not_taken_for_a_vpn() {
+    let machine = Machine::new();
+    let mut network = machine.network();
+    let mut kernel = machine.kernel.lock().unwrap();
+    kernel.default6 = r#"[{"type":"blackhole","dst":"default","dev":"lo","metric":1024,"flags":[]}]"#.into();
+    kernel.internet6_via = String::new();
+    drop(kernel);
+    network.set(config(&[])).unwrap();
+    assert_eq!(network.status().paused, None);
 }
 
 #[test]
