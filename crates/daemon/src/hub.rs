@@ -13,6 +13,8 @@ use skysworthlabs_common::{Command, Request, Response, PROTOCOL_VERSION};
 use skysworthlabs_hidpp::transport::Transport;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::thread;
+use std::time::Duration;
 
 /// Everything outside the daemon that it works with.
 pub struct Setup<T> {
@@ -30,6 +32,10 @@ pub struct Setup<T> {
     pub profiles: Box<dyn Profiles>,
     pub headsets: Box<dyn Headsets>,
 }
+
+/// For [`Hub::reapply_keyboard`] after a device was plugged in or the computer woke up.
+pub const UNTIL_READY: [Duration; 3] =
+    [Duration::from_millis(500), Duration::from_secs(1), Duration::from_secs(2)];
 
 pub struct Hub<T> {
     devices: Mutex<Service<T>>,
@@ -177,12 +183,27 @@ impl<T: Transport> Hub<T> {
         reply(Response::Network, changed.map(|()| center.view()))
     }
 
-    /// Opens the devices again and puts the saved lighting back.
-    pub fn reapply_keyboard(&self) {
-        let mut devices = self.devices();
-        devices.invalidate_hidpp_cache();
-        if let Err(e) = devices.reapply_keyboard() {
-            eprintln!("could not restore keyboard lighting: {e}");
+    /// Opens the devices again and puts the saved lighting back. A keyboard may need a moment
+    /// before it answers, or before the system lets this user open it, so `waits` says how
+    /// long to wait before each further try.
+    pub fn reapply_keyboard(&self, waits: &[Duration]) {
+        let mut waits = waits.iter();
+        loop {
+            let mut devices = self.devices();
+            devices.invalidate_hidpp_cache();
+            let result = devices.reapply_keyboard();
+            if matches!(result, Ok(true)) || !devices.has_saved_lighting() {
+                return;
+            }
+            // Others may use the devices meanwhile.
+            drop(devices);
+            let Some(wait) = waits.next() else {
+                if let Err(e) = result {
+                    eprintln!("could not restore keyboard lighting: {e}");
+                }
+                return;
+            };
+            thread::sleep(*wait);
         }
     }
 

@@ -3,9 +3,9 @@ use skysworthlabs_common::root::ROOT_SOCKET;
 use skysworthlabs_common::{socket_path, Response, MAX_MESSAGE};
 use skysworthlabs_daemon::dbus;
 use skysworthlabs_daemon::headset::Bluetooth;
-use skysworthlabs_daemon::hub::{Hub, Setup};
+use skysworthlabs_daemon::hub::{Hub, Setup, UNTIL_READY};
 use skysworthlabs_daemon::performance::PowerProfiles;
-use skysworthlabs_daemon::uevent::UeventMonitor;
+use skysworthlabs_daemon::uevent::{UeventMonitor, Watch};
 use skysworthlabs_hidpp::device::{Device, DeviceKind};
 use skysworthlabs_hidpp::hidraw::{self, Hidraw};
 use std::error::Error;
@@ -20,6 +20,8 @@ use tokio::net::{UnixListener, UnixStream};
 
 type DaemonHub = Hub<Hidraw>;
 
+const TICK: Duration = Duration::from_secs(30);
+
 /// The hub does file, bus and device work, which would stall the other connections.
 async fn on_worker<R: Send + 'static>(
     hub: &Arc<DaemonHub>,
@@ -30,8 +32,8 @@ async fn on_worker<R: Send + 'static>(
 }
 
 /// After a start or wake-up, when devices and the root service may have forgotten everything.
-async fn reapply_all(hub: &Arc<DaemonHub>) {
-    let _ = on_worker(hub, Hub::reapply_keyboard).await;
+async fn reapply_all(hub: &Arc<DaemonHub>, waits: &'static [Duration]) {
+    let _ = on_worker(hub, |hub| hub.reapply_keyboard(waits)).await;
     let _ = on_worker(hub, Hub::reapply_system).await;
 }
 
@@ -72,48 +74,44 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
     }));
     eprintln!("skysworthlabsd listening on {}", socket.display());
 
-    // Apply saved state once at startup.
-    reapply_all(&hub).await;
+    // Watching starts first, so that nothing plugged in meanwhile is missed.
+    let mut watch = Watch::new(UeventMonitor::open);
+    reapply_all(&hub, &[]).await;
 
-    // Event-driven kernel uevent hotplug monitor (zero polling!).
     let uevent_hub = Arc::clone(&hub);
     tokio::spawn(async move {
-        match UeventMonitor::open() {
-            Ok(monitor) => loop {
-                match monitor.next_event().await {
-                    Ok(ev) => match ev.subsystem.as_str() {
-                        "hidraw" | "usb" if ev.action == "add" || ev.action == "remove" => {
-                            let _ = on_worker(&uevent_hub, Hub::reapply_keyboard).await;
-                        }
-                        "block" => {
-                            dbus::invalidate_smart_cache(ev.devname.as_deref());
-                        }
-                        _ => {}
-                    },
-                    Err(e) => {
-                        eprintln!("uevent monitor stopped: {e}");
-                        break;
-                    }
-                }
-            },
-            Err(e) => eprintln!("uevent monitor unavailable: {e}"),
+        loop {
+            let changes = watch.next().await;
+            for drive in &changes.drives {
+                dbus::invalidate_smart_cache(drive.as_deref());
+            }
+            if changes.added || changes.removed {
+                let waits: &[Duration] = if changes.added { &UNTIL_READY } else { &[] };
+                let _ = on_worker(&uevent_hub, |hub| hub.reapply_keyboard(waits)).await;
+            }
         }
     });
 
-    // Event-driven system wake monitor via logind PrepareForSleep(false).
+    // A thread of its own, because it never ends.
     let sleep_hub = Arc::clone(&hub);
-    tokio::spawn(async move {
-        let handle = tokio::runtime::Handle::current();
-        let _ = tokio::task::spawn_blocking(move || watch_logind_sleep(handle, sleep_hub)).await;
+    let rt = tokio::runtime::Handle::current();
+    std::thread::spawn(move || {
+        let mut told = None;
+        loop {
+            let why = watch_logind_sleep(&rt, &sleep_hub).err().map(|e| e.to_string());
+            if why != told {
+                eprintln!("cannot tell when the computer wakes up, trying again: {why:?}");
+                told = why;
+            }
+            std::thread::sleep(TICK);
+        }
     });
 
     // Quiet 30s background ticker for scheduled storage mirrors/backups and rootd recovery.
     let tick_hub = Arc::clone(&hub);
     tokio::spawn(async move {
-        let mut interval = tokio::time::interval(Duration::from_secs(30));
-        interval.tick().await;
         loop {
-            interval.tick().await;
+            tokio::time::sleep(TICK).await;
             let _ = on_worker(&tick_hub, Hub::run_due_jobs).await;
             let _ = on_worker(&tick_hub, Hub::reapply_system).await;
         }
@@ -129,37 +127,34 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
                     }
                 });
             }
-            Err(e) => eprintln!("accept failed: {e}"),
+            Err(e) => {
+                eprintln!("accept failed: {e}");
+                // Most likely out of file handles, which takes a moment to pass.
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
         }
     }
 }
 
-fn watch_logind_sleep(rt: tokio::runtime::Handle, hub: Arc<DaemonHub>) {
-    let Ok(conn) = zbus::blocking::Connection::system() else {
-        return;
-    };
-    let Ok(proxy) = zbus::blocking::Proxy::new(
+/// Returns only if the system bus fails.
+fn watch_logind_sleep(rt: &tokio::runtime::Handle, hub: &Arc<DaemonHub>) -> zbus::Result<()> {
+    let conn = zbus::blocking::Connection::system()?;
+    let proxy = zbus::blocking::Proxy::new(
         &conn,
         "org.freedesktop.login1",
         "/org/freedesktop/login1",
         "org.freedesktop.login1.Manager",
-    ) else {
-        return;
-    };
-    let Ok(signals) = proxy.receive_signal("PrepareForSleep") else {
-        return;
-    };
-    for msg in signals {
-        if let Ok(sleeping) = msg.body().deserialize::<bool>() {
-            if !sleeping {
-                let hub = Arc::clone(&hub);
-                rt.spawn(async move {
-                    tokio::time::sleep(Duration::from_millis(250)).await;
-                    reapply_all(&hub).await;
-                });
-            }
+    )?;
+    for msg in proxy.receive_signal("PrepareForSleep")? {
+        if msg.body().deserialize::<bool>().is_ok_and(|sleeping| !sleeping) {
+            let hub = Arc::clone(hub);
+            rt.spawn(async move {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                reapply_all(&hub, &UNTIL_READY).await;
+            });
         }
     }
+    Err(zbus::Error::Failure("the system bus closed".into()))
 }
 
 async fn serve_async(mut stream: UnixStream, hub: &Arc<DaemonHub>) -> std::io::Result<()> {
