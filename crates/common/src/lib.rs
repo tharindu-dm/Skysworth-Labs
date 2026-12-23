@@ -458,6 +458,16 @@ pub struct MirrorJob {
     /// Set while the job waits for the person to agree to this.
     #[serde(default)]
     pub review: Option<MirrorReview>,
+    #[serde(default)]
+    pub backoff: Backoff,
+}
+
+/// Holds back the automatic runs of a job that keeps failing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Backoff {
+    /// Failures in a row.
+    pub failures: u32,
+    pub until_epoch: u64,
 }
 
 /// What a mirror would do to files that are in its target now. Nothing is changed before it is accepted.
@@ -500,6 +510,8 @@ pub struct BackupJob {
     pub schedule: BackupSchedule,
     pub last_run_epoch: Option<u64>,
     pub last_status: String,
+    #[serde(default)]
+    pub backoff: Backoff,
     pub snapshots: Vec<BackupSnapshot>,
 }
 
