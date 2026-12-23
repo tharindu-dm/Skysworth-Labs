@@ -1,7 +1,7 @@
 //! The laptop's readings and modes. Sensors are read here; changes that need root go to the root service.
 use crate::{dbus, root_client, vitals};
 use serde::{Deserialize, Serialize};
-use skysworthlabs_common::root::{fan_switches, FanMode, RootCommand, COOL_LONG_UW, FAN_CHIPS};
+use skysworthlabs_common::root::{fan_switches, FanMode, RootCommand, RootStatus, COOL_LONG_UW, FAN_CHIPS};
 use skysworthlabs_common::{PerfMode, Performance};
 use std::fs;
 use std::path::PathBuf;
@@ -67,6 +67,36 @@ impl Laptop {
             .or_else(|| number(self.sys.join("class/powercap/intel-rapl-mmio:0/constraint_0_power_limit_uw")))
     }
 
+    fn chosen(&self) -> Option<PerfMode> {
+        let saved = serde_json::from_slice::<Saved>(&fs::read(&self.saved).ok()?).ok()?;
+        Some(saved.mode)
+    }
+
+    /// Whether the root service holds the processor at Cool's limit.
+    fn is_cool(&self, root: &Result<RootStatus, String>) -> bool {
+        let low = self.limit_uw().is_some_and(|l| l <= COOL_LONG_UW);
+        match root {
+            Ok(RootStatus { cool: Some(on), .. }) => *on,
+            // An older service does not say, so go by the limit.
+            Ok(_) => low,
+            // Nobody to ask. Many laptops are this low by themselves.
+            Err(_) => low && self.chosen() == Some(PerfMode::Cool),
+        }
+    }
+
+    /// Why Cool has nothing to lower.
+    fn cool_blocked(&self, is_cool: bool) -> Option<String> {
+        match self.limit_uw() {
+            _ if is_cool => None,
+            None => Some("This computer has no power limit that can be lowered.".into()),
+            Some(limit) if limit <= COOL_LONG_UW => Some(format!(
+                "The power limit is already {} W, so there is nothing to lower.",
+                limit / 1_000_000
+            )),
+            Some(_) => None,
+        }
+    }
+
     pub fn read(&mut self) -> Performance {
         let switch = fan_switches(&self.sys).into_iter().next();
         let chip = switch.as_ref().map(|(_, chip)| *chip);
@@ -74,9 +104,11 @@ impl Laptop {
             switch.and_then(|(path, _)| path.parent().map(Into::into)).or_else(|| self.read_only_fans());
         let fan_value = |file: &str| fans.as_ref().and_then(|dir| number(dir.join(file)));
         let limit = self.limit_uw();
+        let root = root_client::status(&self.root);
+        let is_cool = self.is_cool(&root);
         let power_profile = self.profiles.get().ok();
         // Told from what the machine is doing, not from what was last asked.
-        let mode = if limit.is_some_and(|l| l <= COOL_LONG_UW) {
+        let mode = if is_cool {
             Some(PerfMode::Cool)
         } else {
             match power_profile.as_deref() {
@@ -106,7 +138,8 @@ impl Laptop {
             mode,
             power_profile,
             limit_w: limit.map(|l| (l / 1_000_000) as u32),
-            root: root_client::status(&self.root).err(),
+            cool_blocked: self.cool_blocked(is_cool),
+            root: root.err(),
         }
     }
 
@@ -116,16 +149,20 @@ impl Laptop {
             PerfMode::Powersave => "power-saver",
             PerfMode::Cool | PerfMode::Balanced => "balanced",
         };
-        if mode == PerfMode::Cool {
+        let was_cool = self.is_cool(&root_client::status(&self.root));
+        let cool = mode == PerfMode::Cool;
+        if let Some(reason) = self.cool_blocked(was_cool).filter(|_| cool) {
+            return Err(reason);
+        }
+        if cool {
             // Cool enforces RAPL limits via rootd; power-profiles-daemon is best-effort.
             let _ = self.profiles.set(profile);
         } else {
             self.profiles.set(profile)?;
         }
-        let cool = mode == PerfMode::Cool;
         if let Err(e) = root_client::send(&self.root, RootCommand::SetCool { on: cool }) {
             // Without a limit in force there was nothing for the root service to lift.
-            if cool || self.limit_uw().is_some_and(|l| l <= COOL_LONG_UW) {
+            if cool || was_cool {
                 return Err(e);
             }
         }
@@ -138,12 +175,14 @@ impl Laptop {
 
     /// Limits the power again if Cool was chosen and the root service has since restarted.
     pub fn reapply(&mut self) -> Result<(), String> {
-        let chosen = fs::read(&self.saved).ok().and_then(|b| serde_json::from_slice::<Saved>(&b).ok());
-        let limited = self.limit_uw().is_some_and(|l| l <= COOL_LONG_UW);
-        if chosen.is_some_and(|s| s.mode == PerfMode::Cool) && !limited {
-            root_client::send(&self.root, RootCommand::SetCool { on: true })?;
+        if self.chosen() != Some(PerfMode::Cool) {
+            return Ok(());
         }
-        Ok(())
+        let is_cool = self.is_cool(&root_client::status(&self.root));
+        if is_cool || self.cool_blocked(is_cool).is_some() {
+            return Ok(());
+        }
+        root_client::send(&self.root, RootCommand::SetCool { on: true })
     }
 
     fn save(&self, mode: PerfMode) -> Result<(), String> {

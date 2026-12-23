@@ -75,6 +75,7 @@ pub fn handle_line(line: &str, controls: &Controls) -> RootResponse {
             RootCommand::Status => RootResponse::Status(RootStatus {
                 version: env!("CARGO_PKG_VERSION").into(),
                 protocol: ROOT_PROTOCOL_VERSION,
+                cool: Some(controls.power().is_cool()),
             }),
             RootCommand::SetFan { mode } => done(controls.power().set_fan(mode)),
             RootCommand::SetCool { on } => done(controls.power().set_cool(on)),

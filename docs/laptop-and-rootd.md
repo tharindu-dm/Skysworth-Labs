@@ -3,7 +3,7 @@
 ## Performance & Power (`crates/daemon/src/performance.rs`, `crates/rootd/src/power.rs`)
 
 - **Power Profiles:** Reads and switches `Balanced` / `Performance` via `net.hadess.PowerProfiles` (`power-profiles-daemon`).
-- **Cool Mode (25 W RAPL Cap):** On Intel systems exposing `/sys/class/powercap/intel-rapl:0`, `skysworthlabs-rootd` backs up original PL1/PL2 limits and applies a 25 W cap, restoring originals on disable, service stop, or restart.
+- **Cool Mode (25 W RAPL Cap):** On Intel systems exposing `/sys/class/powercap/intel-rapl:0`, `skysworthlabs-rootd` backs up original PL1/PL2 limits and applies a 25 W cap (short-term 60 W), each only where it is lower than the original, restoring originals on disable, service stop, or restart.
 - **Fan Control:** Switches `pwm1_enable` between `Auto` and `Max` for the kernel drivers `hp`, `asus`, `thinkpad`, `acer` and `dell_smm` (Dell: `Auto` only, its driver has no full speed setting). The names and values are in `FAN_CHIPS` (`crates/common/src/root.rs`), taken from the kernel source; only `hp` has been tested on hardware. ThinkPads also need `thinkpad_acpi` loaded with `fan_control=1`. Desktop boards and Legion laptops show fan speeds only. When the service starts or stops it returns the fans to `Auto` only if it had set `Max` itself.
 
 ## Per-App Network Center (`crates/rootd/src/network.rs`)

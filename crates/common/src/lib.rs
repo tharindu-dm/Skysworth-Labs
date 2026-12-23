@@ -392,6 +392,9 @@ pub struct Performance {
     pub power_profile: Option<String>,
     /// The processor's long-term power limit.
     pub limit_w: Option<u32>,
+    /// Why Cool has nothing to lower here.
+    #[serde(default)]
+    pub cool_blocked: Option<String>,
     /// Why changes that need the root service cannot be made.
     pub root: Option<String>,
 }

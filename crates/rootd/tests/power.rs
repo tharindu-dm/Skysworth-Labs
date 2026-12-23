@@ -66,6 +66,49 @@ fn cool_limits_power_and_off_puts_it_back() {
 }
 
 #[test]
+fn cool_never_raises_a_limit() {
+    // A 15 W laptop: 25 W would make it hotter.
+    let machine = Machine::new();
+    machine.put(LONG, "15000000\n");
+    machine.put(SHORT, "30000000\n");
+    let mut power = machine.power();
+    let refused = power.set_cool(true).unwrap_err().to_string();
+    assert!(refused.contains("already 15 W"), "{refused}");
+    assert_eq!(machine.limits(), ("15000000".into(), "30000000".into()));
+    assert!(!power.is_cool() && fs::read_dir(&machine.run).unwrap().count() == 0);
+
+    // Only the long limit is above Cool's.
+    machine.put(LONG, "28000000\n");
+    machine.put(SHORT, "40000000\n");
+    power.set_cool(true).unwrap();
+    assert_eq!(machine.limits(), ("25000000".into(), "40000000".into()));
+    assert!(power.is_cool());
+    // Something else went lower still, then higher.
+    machine.put(LONG, "12000000\n");
+    power.reassert().unwrap();
+    assert_eq!(machine.get(LONG), "12000000");
+    machine.put(SHORT, "90000000\n");
+    power.reassert().unwrap();
+    assert_eq!(machine.get(SHORT), "40000000");
+    power.set_cool(false).unwrap();
+    assert_eq!(machine.limits(), ("28000000".into(), "40000000".into()));
+    assert!(!power.is_cool());
+}
+
+#[test]
+fn the_status_tells_whether_cool_is_on() {
+    let machine = Machine::new();
+    let controls = Controls::new(machine.power());
+    let cool = || match handle_line("{\"v\":1,\"cmd\":\"status\"}\n", &controls) {
+        RootResponse::Status(status) => status.cool,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(cool(), Some(false));
+    controls.power().set_cool(true).unwrap();
+    assert_eq!(cool(), Some(true));
+}
+
+#[test]
 fn off_without_cool_changes_nothing() {
     let machine = Machine::new();
     machine.put(LONG, "30000000\n");

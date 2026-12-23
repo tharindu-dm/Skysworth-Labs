@@ -168,6 +168,9 @@ pub enum RootResponse {
 pub struct RootStatus {
     pub version: String,
     pub protocol: u32,
+    /// Whether the cool limit is on. Older services do not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cool: Option<bool>,
 }
 
 /// Sends one request to the root service listening on `socket`.

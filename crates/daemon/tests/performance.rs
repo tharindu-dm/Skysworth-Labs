@@ -67,6 +67,10 @@ impl Machine {
 
     /// A root service answering every request with `reply`.
     fn root(&self, reply: &'static str) -> PathBuf {
+        self.root_with_status("{\"status\":{\"version\":\"1\",\"protocol\":1}}\n", reply)
+    }
+
+    fn root_with_status(&self, status: &'static str, reply: &'static str) -> PathBuf {
         let socket = self.dir.join("rootd.sock");
         let _ = fs::remove_file(&socket);
         let listener = UnixListener::bind(&socket).unwrap();
@@ -75,7 +79,6 @@ impl Machine {
             for stream in listener.incoming().flatten() {
                 let mut request = String::new();
                 BufReader::new(&stream).read_line(&mut request).unwrap();
-                let status = "{\"status\":{\"version\":\"1\",\"protocol\":1}}\n";
                 let reply = if request.contains("\"status\"") {
                     status
                 } else {
@@ -126,6 +129,7 @@ fn readings_come_from_the_machine() {
             mode: Some(PerfMode::Balanced),
             power_profile: Some("balanced".into()),
             limit_w: Some(45),
+            cool_blocked: None,
             root: None,
         }
     );
@@ -186,6 +190,47 @@ fn the_mode_is_what_the_machine_is_doing() {
     }
 }
 
+const NOT_COOL: &str = "{\"status\":{\"version\":\"1\",\"protocol\":1,\"cool\":false}}\n";
+
+#[test]
+fn a_low_power_laptop_is_not_taken_for_a_cool_one() {
+    for root_answers in [true, false] {
+        let machine = Machine::new();
+        machine.sensors("15000000");
+        let root = match root_answers {
+            true => machine.root_with_status(NOT_COOL, "\"done\"\n"),
+            false => machine.dir.join("absent.sock"),
+        };
+        let mut service = machine.service(root);
+        let seen = read(&mut service);
+        assert_eq!(seen.mode, Some(PerfMode::Balanced));
+        assert!(seen.cool_blocked.unwrap().contains("already 15 W"));
+
+        // Refused before the profile is touched, and other modes work.
+        machine.did();
+        let reply = service.handle(Command::SetMode { mode: PerfMode::Cool });
+        assert!(matches!(&reply, Response::Error(e) if e.contains("already 15 W")), "{reply:?}");
+        assert!(machine.did().is_empty());
+        let reply = service.handle(Command::SetMode { mode: PerfMode::Performance });
+        assert!(matches!(reply, Response::Performance(_)), "{reply:?}");
+
+        // Chosen in an earlier version: not asked for again and again.
+        fs::write(machine.dir.join("performance.json"), "{\"mode\":\"cool\"}").unwrap();
+        machine.did();
+        service.reapply_laptop().unwrap();
+        assert!(machine.did().is_empty());
+    }
+}
+
+#[test]
+fn cool_is_explained_where_there_is_no_limit_to_lower() {
+    let machine = Machine::new();
+    let mut service = machine.service(machine.root_with_status(NOT_COOL, "\"done\"\n"));
+    assert!(read(&mut service).cool_blocked.unwrap().contains("no power limit"));
+    machine.sensors("45000000");
+    assert_eq!(read(&mut service).cool_blocked, None);
+}
+
 #[test]
 fn a_mode_sets_the_profile_then_the_limit() {
     let machine = Machine::new();
@@ -214,8 +259,9 @@ fn profiles_still_change_without_the_root_service_when_not_cool() {
     let mut service = machine.service(machine.dir.join("absent.sock"));
     let reply = service.handle(Command::SetMode { mode: PerfMode::Performance });
     assert!(matches!(reply, Response::Performance(_)), "{reply:?}");
-    // While limited, failing to lift the limit is an error.
+    // While Cool limits it, failing to lift the limit is an error.
     machine.sensors("25000000");
+    fs::write(machine.dir.join("performance.json"), "{\"mode\":\"cool\"}").unwrap();
     let reply = service.handle(Command::SetMode { mode: PerfMode::Balanced });
     assert_eq!(reply, Response::Error(NOT_INSTALLED.into()));
 }
