@@ -153,6 +153,7 @@ impl StorageManager {
     pub fn run_mirror(&mut self, id: &str, accept: Option<&MirrorReview>) -> Result<StorageView, String> {
         let mounts = self.read_mounts();
         let job = self.mirrors.iter_mut().find(|m| m.id == id).ok_or("mirror job not found")?;
+        check_drives(&job.source, &job.target, &mounts)?;
         let ran = mirror::run(job, accept, &mounts);
         let outcome = record_mirror(job, ran);
         let saved = self.save();
@@ -208,6 +209,7 @@ impl StorageManager {
     pub fn run_backup(&mut self, id: &str) -> Result<StorageView, String> {
         let mounts = self.read_mounts();
         let job = self.backups.iter_mut().find(|b| b.id == id).ok_or("backup job not found")?;
+        check_drives(&job.source, &job.target, &mounts)?;
         let ran = execute_backup(job, &mounts);
         let outcome = record_backup(job, ran);
         let saved = self.save();
@@ -280,7 +282,7 @@ impl StorageManager {
                 continue;
             }
             let due = is_due(now, m.last_run_epoch, u64::from(m.interval_mins) * 60, m.backoff);
-            if !due || ensure_target_mounted(Path::new(&m.target), &mounts).is_err() {
+            if !due || check_drives(&m.source, &m.target, &mounts).is_err() {
                 continue;
             }
             let before = m.clone();
@@ -297,7 +299,7 @@ impl StorageManager {
                 BackupSchedule::Weekly => 604_800,
             };
             let due = is_due(now, b.last_run_epoch, interval_secs, b.backoff);
-            if !due || ensure_target_mounted(Path::new(&b.target), &mounts).is_err() {
+            if !due || check_drives(&b.source, &b.target, &mounts).is_err() {
                 continue;
             }
             let before = b.clone();
@@ -543,6 +545,13 @@ fn ensure_target_mounted(target: &Path, mounts: &[MountEntry]) -> Result<(), Str
     }
 }
 
+/// Refuses a job while a drive it needs is not plugged in. That is no failure of the job, and the
+/// folder left in the source's place would look like a source that lost its files.
+fn check_drives(source: &str, target: &str, mounts: &[MountEntry]) -> Result<(), String> {
+    ensure_target_mounted(Path::new(source), mounts).map_err(|_| "source drive is not mounted")?;
+    ensure_target_mounted(Path::new(target), mounts)
+}
+
 /// The path with symlinks and `..` resolved, as far as it exists.
 fn resolve(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
@@ -692,10 +701,10 @@ fn unread_note(unread: &[PathBuf]) -> String {
 fn execute_backup(job: &BackupJob, mounts: &[MountEntry]) -> Result<Taken, String> {
     let src = Path::new(&job.source);
     let target_root = Path::new(&job.target);
+    check_drives(&job.source, &job.target, mounts)?;
     if !src.is_dir() {
         return Err(format!("source folder is missing: {}", src.display()));
     }
-    ensure_target_mounted(target_root, mounts)?;
     check_separate(src, target_root)?;
 
     let created_epoch = now_epoch();
@@ -1817,6 +1826,33 @@ mod tests {
         let id = mgr.backups[0].id.clone();
         let view = mgr.run_backup(&id).unwrap();
         assert_eq!(view.backups[0].backoff, Backoff::default());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_drive_that_is_not_plugged_in_is_no_failure() {
+        let root = tmp_dir("unplugged");
+        let near = root.join("docs");
+        fs::create_dir_all(&near).unwrap();
+        fs::write(near.join("a.txt"), "a").unwrap();
+        let away = Path::new("/run/media/sl-test-nobody/drive/docs");
+        for (src, dst) in [(away, near.as_path()), (near.as_path(), away)] {
+            let mut mgr = manager(&root);
+            mgr.mirrors = vec![MirrorJob { auto_sync: true, ..mirror_job(src, dst) }];
+            mgr.backups = vec![BackupJob {
+                id: "backup-1".into(),
+                source: text(src),
+                target: text(dst),
+                schedule: BackupSchedule::Hourly,
+                ..BackupJob::default()
+            }];
+            let before = (mgr.mirrors.clone(), mgr.backups.clone());
+            mgr.tick();
+            assert!(mgr.run_mirror("mirror-1", None).unwrap_err().contains("not mounted"));
+            assert!(mgr.run_backup("backup-1").unwrap_err().contains("not mounted"));
+            assert_eq!((mgr.mirrors, mgr.backups), before, "the next run would have to wait");
+        }
+        assert!(!Path::new("/run/media/sl-test-nobody").exists());
         let _ = fs::remove_dir_all(&root);
     }
 
