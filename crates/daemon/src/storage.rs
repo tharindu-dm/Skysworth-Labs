@@ -42,6 +42,9 @@ struct SnapshotManifest {
     created_epoch: u64,
     file_count: u64,
     total_bytes: u64,
+    /// Files and folders that could not be read, relative to the source.
+    #[serde(default)]
+    left_out: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -240,6 +243,9 @@ impl StorageManager {
         let files_dir = snap_dir.join("files");
         if !files_dir.is_dir() {
             return Err("snapshot files directory is missing (is the drive connected?)".into());
+        }
+        if !snap_dir.join(retention::MANIFEST).is_file() {
+            return Err("this snapshot is incomplete, so it was not restored".into());
         }
         let named = destination.map(str::trim).filter(|s| !s.is_empty()).map(expand_home);
         let new_folder = named.is_none() && !overwrite;
@@ -723,7 +729,7 @@ fn execute_backup(job: &BackupJob, mounts: &[MountEntry]) -> Result<Taken, Strin
         let _ = fs::remove_dir_all(&snap_dir);
     }
     if let (Ok(taken), Some(keep)) = (&mut written, job.keep) {
-        taken.old = retention::remove_old(job, keep, &snap_dir, taken.files);
+        taken.old = retention::remove_old(job, keep, &snap_dir, taken);
     }
     written
 }
@@ -768,6 +774,7 @@ fn write_snapshot(job: &BackupJob, src: &Path, snap_dir: &Path, epoch: u64) -> R
         created_epoch: epoch,
         file_count: taken.files,
         total_bytes: taken.bytes,
+        left_out: taken.unread.iter().map(|path| path.to_string_lossy().into_owned()).collect(),
     };
     let manifest_bytes =
         serde_json::to_vec_pretty(&manifest).map_err(|e| format!("manifest encode error: {e}"))?;
@@ -985,6 +992,7 @@ fn scan_snapshots(target_root: &Path, job_id: &str) -> Vec<BackupSnapshot> {
             created_epoch: m.created_epoch,
             file_count: m.file_count,
             total_bytes: m.total_bytes,
+            left_out: m.left_out.len() as u64,
             path: path.to_string_lossy().into_owned(),
         });
     }
@@ -1779,6 +1787,7 @@ mod tests {
         let id = view.backups[0].id.clone();
         let view = mgr.run_backup(&id).unwrap();
         assert_eq!(view.backups[0].snapshots[0].file_count, 3);
+        assert_eq!(view.backups[0].snapshots[0].left_out, 2);
         let status = &view.backups[0].last_status;
         assert!(status.contains("2 could not be read"), "{status}");
         assert!(status.contains("secret.txt") && status.contains("locked"), "{status}");
@@ -1962,6 +1971,46 @@ mod tests {
         }
         assert!(mgr.run_backup(&id).unwrap_err().contains("source folder is empty"));
         assert!(folder.join("2/files/0.txt").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_last_snapshot_with_a_file_that_cannot_be_read_now_stays() {
+        let root = tmp_dir("keep-unread");
+        let (mut mgr, id, folder) = keeping(&root, Some(1));
+        let locked = root.join("docs/locked");
+        fs::create_dir_all(&locked).unwrap();
+        fs::write(locked.join("x.txt"), "only here").unwrap();
+        age_snapshots(&mut mgr, &id, &folder, 1);
+        set_mode(&locked, 0o000);
+        if fs::read_dir(&locked).is_ok() {
+            return; // Root reads everything.
+        }
+        let view = mgr.run_backup(&id).unwrap();
+        let second = snapshot_ids(&mgr)[0].clone();
+        assert!(folder.join("1/files/locked/x.txt").exists(), "{}", view.backups[0].last_status);
+        assert!(view.backups[0].last_status.contains("kept 1 older"), "{}", view.backups[0].last_status);
+
+        // Snapshots that miss it as well still make room.
+        rewrite(&folder, &second, "2", 4);
+        mgr.run_backup(&id).unwrap();
+        assert!(folder.join("1/files/locked/x.txt").exists() && !folder.join("2").exists());
+
+        set_mode(&locked, 0o700);
+        mgr.run_backup(&id).unwrap();
+        assert_eq!(snapshot_ids(&mgr).len(), 1, "it is in the newest one again");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_half_removed_snapshot_is_not_restored() {
+        let root = tmp_dir("half-removed");
+        let (mut mgr, id, folder) = keeping(&root, None);
+        mgr.run_backup(&id).unwrap();
+        let snap = snapshot_ids(&mgr)[0].clone();
+        fs::remove_file(folder.join(&snap).join("manifest.json")).unwrap();
+        assert!(mgr.restore_backup(&id, &snap, None, false).unwrap_err().contains("incomplete"));
+        assert!(beside_docs(&root, "restored").is_empty());
         let _ = fs::remove_dir_all(&root);
     }
 

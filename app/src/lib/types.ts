@@ -415,6 +415,8 @@ export interface BackupSnapshot {
   created_epoch: number;
   file_count: number;
   total_bytes: number;
+  /** Files and folders that could not be read. */
+  left_out: number;
   path: string;
 }
 
