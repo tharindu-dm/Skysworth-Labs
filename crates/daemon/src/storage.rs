@@ -2000,6 +2000,11 @@ mod tests {
         } else {
             assert!(mgr.run_backup(&id).unwrap_err().contains("not enough space"));
             assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
+            // What cannot be read is left out, so it needs no room.
+            set_mode(&root.join("docs/huge.img"), 0o000);
+            if File::open(root.join("docs/huge.img")).is_err() {
+                mgr.run_backup(&id).unwrap();
+            }
         }
         assert!(mgr
             .add_backup("z".into(), text(&root.join("docs")), "/z".into(), BackupSchedule::Manual, Some(0))
