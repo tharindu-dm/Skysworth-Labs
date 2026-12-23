@@ -143,6 +143,8 @@ pub enum Command {
     RunBackupJob {
         id: String,
     },
+    /// Without a destination this makes a new folder beside the source, or restores into the
+    /// source with `overwrite`. Replaced files are kept in a folder of their own.
     RestoreBackup {
         job_id: String,
         snapshot_id: String,

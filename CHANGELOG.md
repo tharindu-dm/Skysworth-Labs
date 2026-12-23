@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- **Restoring a backup no longer overwrites your current files with one click.** It goes to a new folder; restoring in place asks first and keeps every file it replaces.
 - Root service errors name the right fix for both installs (`skysworthlabs-root-setup` for a package, `./install-root` from source), and the "service is not running" errors in the app and CLI say how to start it.
 - Device descriptors in `~/.config/skysworthlabs/devices/` are now read by the daemon, and descriptors with malformed USB ids are skipped.
 - The root service no longer panics on a GPU whose reported tuning limits are inverted or outside the safety range.

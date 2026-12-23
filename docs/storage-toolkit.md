@@ -22,6 +22,7 @@ Jobs are saved in `storage.json` in the Skysworth Labs data folder. If that file
    - Supports `Manual`, `Hourly`, `Daily`, and `Weekly` snapshot schedules.
    - Writes a full copy to `<target>/SkysworthLabs-Backups/<job-id>/<timestamp>/` with a `manifest.json`. A snapshot that fails part way is removed.
    - Snapshots in `StrikeLabs-Backups/` (the project's earlier name) are still listed, restored and never pruned. New ones go to `SkysworthLabs-Backups/`.
-   - Restores a snapshot to the original folder or a chosen destination.
+   - **Restore to new folder** puts a snapshot beside the source as `<source>-restored-<timestamp>` and changes nothing else.
+   - **Restore in place** asks first, then puts the snapshot's files back into the source. The current version of every file it replaces is kept in `<source>-replaced-<timestamp>`, and files added since the snapshot stay.
    - Old snapshots are never removed automatically, so watch the free space on the target.
    - Symlinks and file ownership are not backed up.

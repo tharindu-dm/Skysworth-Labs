@@ -7,7 +7,7 @@ use skysworthlabs_common::{
 use std::collections::{HashMap, HashSet};
 use std::ffi::CString;
 use std::fs::{self, File};
-use std::io;
+use std::io::{self, BufRead, BufReader};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
@@ -221,14 +221,20 @@ impl StorageManager {
         }
     }
 
+    /// Restores into `destination`. Without one, into a new folder beside the source, or into the
+    /// source itself with `overwrite`. Files that get replaced are kept in a folder of their own.
     pub fn restore_backup(
-        &self,
+        &mut self,
         job_id: &str,
         snapshot_id: &str,
         destination: Option<&str>,
         overwrite: bool,
     ) -> Result<StorageView, String> {
-        let job = self.backups.iter().find(|b| b.id == job_id).ok_or("backup job not found")?;
+        let idx = self.backups.iter().position(|b| b.id == job_id).ok_or("backup job not found")?;
+        let job = &self.backups[idx];
+        if !is_plain_name(snapshot_id) {
+            return Err("invalid snapshot id".into());
+        }
         let target = Path::new(&job.target);
         let in_root = |root: &str| target.join(root).join(&job.id).join(snapshot_id);
         let mut snap_dir = in_root(SNAPSHOT_ROOT);
@@ -239,12 +245,32 @@ impl StorageManager {
         if !files_dir.is_dir() {
             return Err("snapshot files directory is missing (is the drive connected?)".into());
         }
-        let dest = destination
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(expand_home)
-            .unwrap_or_else(|| PathBuf::from(&job.source));
-        restore_tree(&files_dir, &dest, overwrite).map_err(|e| format!("restore failed: {e}"))?;
+        let named = destination.map(str::trim).filter(|s| !s.is_empty()).map(expand_home);
+        let new_folder = named.is_none() && !overwrite;
+        let mut dest = named.unwrap_or_else(|| PathBuf::from(&job.source));
+        ensure_target_mounted(&dest, &self.read_mounts())?;
+        if is_within(&resolve(&dest), &resolve(&snap_dir)) {
+            return Err("a snapshot cannot be restored into itself".into());
+        }
+        if new_folder {
+            dest = new_sibling(&dest, &format!("restored-{snapshot_id}"))
+                .map_err(|e| format!("could not create a folder to restore into: {e}"))?;
+        }
+        let mut restore = Restore { dest: dest.clone(), overwrite, files: 0, replaced: 0, kept: None };
+        let done = restore.tree(&files_dir, Path::new(""));
+        let kept = match &restore.kept {
+            Some(kept) => format!("; {} replaced files are kept in {}", restore.replaced, kept.display()),
+            None => String::new(),
+        };
+        let (files, dest) = (restore.files, dest.display());
+        let status = match &done {
+            Ok(()) => format!("Restored {files} files to {dest}{kept}"),
+            Err(e) => format!("restore failed after {files} files in {dest}: {e}{kept}"),
+        };
+        self.backups[idx].last_status.clone_from(&status);
+        // The files are what matters: a status that could not be saved does not undo them.
+        let _ = self.save();
+        done.map_err(|_| status)?;
         Ok(self.read())
     }
 
@@ -825,20 +851,109 @@ fn backup_tree(src: &Path, dst: &Path, count: &mut u64, bytes: &mut u64) -> io::
     Ok(())
 }
 
-fn restore_tree(src: &Path, dst: &Path, overwrite: bool) -> io::Result<()> {
-    fs::create_dir_all(dst)?;
-    for entry in fs::read_dir(src)? {
-        let entry = entry?;
-        let ftype = entry.file_type()?;
-        let path = entry.path();
-        let target = dst.join(entry.file_name());
-        if ftype.is_dir() {
-            restore_tree(&path, &target, overwrite)?;
-        } else if ftype.is_file() && (overwrite || !target.exists()) {
-            copy_file_atomic(&path, &target)?;
+/// One restore in progress.
+struct Restore {
+    dest: PathBuf,
+    overwrite: bool,
+    files: u64,
+    replaced: u64,
+    /// Where replaced files go; made for the first one.
+    kept: Option<PathBuf>,
+}
+
+impl Restore {
+    /// Restores `src`, the snapshot's copy of the folder `rel`.
+    fn tree(&mut self, src: &Path, rel: &Path) -> io::Result<()> {
+        fs::create_dir_all(self.dest.join(rel))?;
+        for entry in fs::read_dir(src)? {
+            let entry = entry?;
+            let ftype = entry.file_type()?;
+            let rel = rel.join(entry.file_name());
+            if ftype.is_dir() {
+                self.tree(&entry.path(), &rel)?;
+            } else if ftype.is_file() {
+                self.file(&entry.path(), &rel)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn file(&mut self, src: &Path, rel: &Path) -> io::Result<()> {
+        let target = self.dest.join(rel);
+        // Not followed: a link there is replaced itself, not the file it points to.
+        if let Ok(there) = fs::symlink_metadata(&target) {
+            if !self.overwrite || (there.is_file() && same_content(src, &target)?) {
+                return Ok(());
+            }
+            self.keep(&target, rel)?;
+        }
+        copy_file_atomic(src, &target)?;
+        self.files += 1;
+        Ok(())
+    }
+
+    fn keep(&mut self, target: &Path, rel: &Path) -> io::Result<()> {
+        let kept = match self.kept.take() {
+            Some(kept) => kept,
+            None => new_sibling(&self.dest, &format!("replaced-{}", now_epoch()))?,
+        };
+        let copy = self.kept.insert(kept).join(rel);
+        if let Some(parent) = copy.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        // A second name for the same file costs nothing; file systems without them get a copy.
+        fs::hard_link(target, &copy).or_else(|_| copy_file_atomic(target, &copy).map(drop))?;
+        self.replaced += 1;
+        Ok(())
+    }
+}
+
+fn same_content(a: &Path, b: &Path) -> io::Result<bool> {
+    let (a, b) = (File::open(a)?, File::open(b)?);
+    if a.metadata()?.len() != b.metadata()?.len() {
+        return Ok(false);
+    }
+    let (mut a, mut b) = (BufReader::with_capacity(1 << 16, a), BufReader::with_capacity(1 << 16, b));
+    loop {
+        let (left, right) = (a.fill_buf()?, b.fill_buf()?);
+        let n = left.len().min(right.len());
+        if left[..n] != right[..n] {
+            return Ok(false);
+        }
+        if n == 0 {
+            return Ok(left.len() == right.len());
+        }
+        a.consume(n);
+        b.consume(n);
+    }
+}
+
+/// Makes a folder named `<name>-<suffix>` next to `path` that did not exist before.
+fn new_sibling(path: &Path, suffix: &str) -> io::Result<PathBuf> {
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "the folder has no place beside it"));
+    };
+    fs::create_dir_all(parent)?;
+    let mut base = name.to_owned();
+    base.push(format!("-{suffix}"));
+    let mut name = base.clone();
+    for n in 2.. {
+        match fs::create_dir(parent.join(&name)) {
+            Ok(()) => return Ok(parent.join(name)),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                name.clone_from(&base);
+                name.push(format!("-{n}"));
+            }
+            Err(e) => return Err(e),
         }
     }
-    Ok(())
+    unreachable!("the range of suffixes does not end")
+}
+
+/// Whether `name` is one file name, with no way to point at another folder.
+fn is_plain_name(name: &str) -> bool {
+    let mut parts = Path::new(name).components();
+    matches!(parts.next(), Some(Component::Normal(part)) if part == name) && parts.next().is_none()
 }
 
 fn scan_snapshots(target_root: &Path, job_id: &str) -> Vec<BackupSnapshot> {
@@ -1227,6 +1342,102 @@ mod tests {
         mgr.restore_backup(&job, &snap, Some(&text(&restored)), true).unwrap();
         let time = fs::metadata(restored.join("notes.txt")).unwrap().modified().unwrap();
         assert_eq!(secs(time), secs(old));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A job with one snapshot of `docs`, which holds an edited, an untouched and a newer file since.
+    fn changed_since_backup(root: &Path) -> (StorageManager, String, String) {
+        let (src, drive) = (root.join("docs"), root.join("drive"));
+        fs::create_dir_all(src.join("sub")).unwrap();
+        fs::create_dir_all(&drive).unwrap();
+        fs::write(src.join("sub/notes.txt"), "old").unwrap();
+        fs::write(src.join("same.txt"), "same").unwrap();
+        let mut mgr = manager(root);
+        let view = mgr.add_backup("n".into(), text(&src), text(&drive), BackupSchedule::Manual).unwrap();
+        let job = view.backups[0].id.clone();
+        let snap = mgr.run_backup(&job).unwrap().backups[0].snapshots[0].id.clone();
+        // Same length and time as before, so only the content tells them apart.
+        let time = fs::metadata(src.join("sub/notes.txt")).unwrap().modified().unwrap();
+        fs::write(src.join("sub/notes.txt"), "new").unwrap();
+        File::options().write(true).open(src.join("sub/notes.txt")).unwrap().set_modified(time).unwrap();
+        fs::write(src.join("later.txt"), "later").unwrap();
+        (mgr, job, snap)
+    }
+
+    /// The folders beside `docs` whose name starts with `docs-<kind>-`.
+    fn beside_docs(root: &Path, kind: &str) -> Vec<PathBuf> {
+        let prefix = format!("docs-{kind}-");
+        let mut found: Vec<_> = fs::read_dir(root)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with(&prefix))
+            .map(|e| e.path())
+            .collect();
+        found.sort();
+        found
+    }
+
+    #[test]
+    fn a_plain_restore_goes_to_a_new_folder_and_leaves_the_source_alone() {
+        let root = tmp_dir("restore-new");
+        let (mut mgr, job, snap) = changed_since_backup(&root);
+
+        let view = mgr.restore_backup(&job, &snap, None, false).unwrap();
+        mgr.restore_backup(&job, &snap, None, false).unwrap();
+
+        assert_eq!(fs::read_to_string(root.join("docs/sub/notes.txt")).unwrap(), "new");
+        let made = beside_docs(&root, "restored");
+        assert_eq!(made.len(), 2, "each restore gets its own folder: {made:?}");
+        for folder in &made {
+            assert_eq!(fs::read_to_string(folder.join("sub/notes.txt")).unwrap(), "old");
+        }
+        assert!(view.backups[0].last_status.contains(&text(&made[0])), "{}", view.backups[0].last_status);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn restoring_in_place_keeps_every_file_it_replaces() {
+        let root = tmp_dir("restore-in-place");
+        let (mut mgr, job, snap) = changed_since_backup(&root);
+
+        let view = mgr.restore_backup(&job, &snap, None, true).unwrap();
+
+        assert_eq!(fs::read_to_string(root.join("docs/sub/notes.txt")).unwrap(), "old");
+        assert_eq!(fs::read_to_string(root.join("docs/later.txt")).unwrap(), "later");
+        let kept = beside_docs(&root, "replaced");
+        assert_eq!(kept.len(), 1);
+        assert_eq!(fs::read_to_string(kept[0].join("sub/notes.txt")).unwrap(), "new");
+        assert!(!kept[0].join("same.txt").exists(), "an unchanged file is not a replaced one");
+        assert!(view.backups[0].last_status.contains(&text(&kept[0])), "{}", view.backups[0].last_status);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_restore_that_replaces_nothing_makes_no_folder_for_it() {
+        let root = tmp_dir("restore-nothing-replaced");
+        let (mut mgr, job, snap) = changed_since_backup(&root);
+        fs::remove_file(root.join("docs/sub/notes.txt")).unwrap();
+
+        mgr.restore_backup(&job, &snap, None, true).unwrap();
+        assert_eq!(fs::read_to_string(root.join("docs/sub/notes.txt")).unwrap(), "old");
+        assert!(beside_docs(&root, "replaced").is_empty());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn restore_refuses_ids_that_are_paths_and_drives_that_are_not_mounted() {
+        let root = tmp_dir("restore-refuses");
+        let (mut mgr, job, snap) = changed_since_backup(&root);
+        for id in ["", ".", "..", "../elsewhere", "/etc", "a/b"] {
+            let refused = mgr.restore_backup(&job, id, None, false).unwrap_err();
+            assert!(refused.contains("snapshot id"), "{id:?}: {refused}");
+        }
+        let missing = "/run/media/sl-test-nobody/drive/out";
+        assert!(mgr.restore_backup(&job, &snap, Some(missing), false).is_err());
+        assert!(!Path::new("/run/media/sl-test-nobody").exists());
+        let inside = root.join("drive").join(SNAPSHOT_ROOT).join(&job).join(&snap).join("files/x");
+        assert!(mgr.restore_backup(&job, &snap, Some(&text(&inside)), false).is_err());
+        assert!(beside_docs(&root, "restored").is_empty());
         let _ = fs::remove_dir_all(&root);
     }
 
