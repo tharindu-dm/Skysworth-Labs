@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import Card from "../ui/Card.svelte";
   import { overclock as ask } from "./daemon";
-  import { defaultTuning, offsetBounds, pcieLabel } from "./overclock";
+  import { defaultTuning, offsetBounds, pcieLabel, powerBounds } from "./overclock";
   import type { GpuTuning, OverclockCommand, OverclockView } from "./types";
   import { watch } from "./watch";
   import Untested from "../ui/Untested.svelte";
@@ -96,7 +96,7 @@
       </div>
 
       {#if draft}
-        {@const powerSupported = gpu.power_min_w != null && gpu.power_max_w != null && gpu.power_min_w < gpu.power_max_w}
+        {@const power = powerBounds(gpu)}
         <Card>
           <h2>Clocks & Power</h2>
           <div class="field">
@@ -109,9 +109,9 @@
           </div>
           <div class="field">
             <div class="row"><span>Power Limit</span><b>{draft.power_w} W</b></div>
-            <input type="range" min={gpu.power_min_w ?? draft.power_w} max={gpu.power_max_w ?? draft.power_w} step="1" bind:value={draft.power_w} disabled={!!now.root || busy || !powerSupported} />
+            <input type="range" min={power?.min ?? draft.power_w} max={power?.max ?? draft.power_w} step="1" bind:value={draft.power_w} disabled={!!now.root || busy || !power} />
             <span class="dim">
-              {#if powerSupported}
+              {#if power}
                 Default: {gpu.power_default_w ?? "—"} W · Max: {gpu.power_max_w ?? "—"} W
               {:else}
                 Power limit adjustment is locked on this GPU ({gpu.power_default_w ?? gpu.power_w ?? "—"} W).
@@ -157,7 +157,7 @@
 
           <div class="actions">
             <button class="primary" onclick={save} disabled={!!now.root || busy || coreLockInvalid || memLockInvalid}>Apply</button>
-            <button onclick={reset} disabled={!!now.root || busy}>Reset to Defaults</button>
+            <button onclick={reset} disabled={!!now.root || busy} title="Returns the GPU to how it was before the first change made here">Undo GPU Changes</button>
           </div>
         </Card>
       {/if}

@@ -4,6 +4,7 @@ pub mod gpu;
 pub mod network;
 pub mod power;
 pub mod ruleset;
+pub mod tuning;
 
 use network::Network;
 use power::Power;
@@ -20,21 +21,36 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
+use tuning::Tuner;
 
 /// What requests act on. One lock each, so changes never interleave.
 pub struct Controls {
     power: Mutex<Power>,
     network: Option<Mutex<Network>>,
+    gpu: Option<Mutex<Tuner>>,
 }
 
 impl Controls {
     pub fn new(power: Power) -> Self {
-        Self { power: Mutex::new(power), network: None }
+        Self { power: Mutex::new(power), network: None, gpu: None }
     }
 
     pub fn with_network(mut self, network: Network) -> Self {
         self.network = Some(Mutex::new(network));
         self
+    }
+
+    pub fn with_gpu(mut self, gpu: Tuner) -> Self {
+        self.gpu = Some(Mutex::new(gpu));
+        self
+    }
+
+    fn tune(&self, change: impl FnOnce(&Tuner) -> Result<(), String>) -> RootResponse {
+        let Some(gpu) = &self.gpu else { return RootResponse::Error(NO_GPU.into()) };
+        match change(&gpu.lock().unwrap_or_else(PoisonError::into_inner)) {
+            Ok(()) => RootResponse::Done,
+            Err(e) => RootResponse::Error(e),
+        }
     }
 
     pub fn network(&self) -> Option<MutexGuard<'_, Network>> {
@@ -48,6 +64,7 @@ impl Controls {
 }
 
 const NO_NETWORK: &str = "network control is not set up";
+const NO_GPU: &str = "GPU tuning is not set up";
 
 fn done(result: io::Result<()>) -> RootResponse {
     match result {
@@ -90,22 +107,8 @@ pub fn handle_line(line: &str, controls: &Controls) -> RootResponse {
                 },
                 None => RootResponse::Error(NO_NETWORK.into()),
             },
-            RootCommand::SetGpuOverclock(tuning) => {
-                match gpu::apply_tracked(&tuning, Path::new("/run/skysworthlabs")) {
-                    Ok(()) => RootResponse::Done,
-                    Err(e) => RootResponse::Error(e),
-                }
-            }
-            RootCommand::ResetGpuOverclock => {
-                let res = gpu::reset();
-                if res.is_ok() {
-                    let _ = fs::remove_file("/run/skysworthlabs/gpu.json");
-                }
-                match res {
-                    Ok(()) => RootResponse::Done,
-                    Err(e) => RootResponse::Error(e),
-                }
-            }
+            RootCommand::SetGpuOverclock(tuning) => controls.tune(|gpu| gpu.apply(&tuning)),
+            RootCommand::ResetGpuOverclock => controls.tune(Tuner::reset),
         },
         Err(e) => RootResponse::Error(format!("bad request: {e}")),
     }

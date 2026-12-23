@@ -1,7 +1,7 @@
 //! `skysworthlabs-rootd`: started by systemd on the first connection to its socket.
 use serde::Deserialize;
 use skysworthlabs_rootd::network::{Network, Programs};
-use skysworthlabs_rootd::{peer_creds, power::Power, serve_client, Controls};
+use skysworthlabs_rootd::{gpu, peer_creds, power::Power, serve_client, tuning::Tuner, Controls};
 use std::error::Error;
 use std::fs;
 use std::os::fd::FromRawFd;
@@ -71,7 +71,7 @@ fn restore_laptop(dry_run: bool) -> Result<(), Box<dyn Error>> {
     if !dry_run {
         // Told but not counted as a failure: this runs before the service starts, and a graphics driver
         // that does not answer must not keep the other controls from working.
-        if let Err(e) = skysworthlabs_rootd::gpu::reset_if_applied(Path::new(RUN)) {
+        if let Err(e) = tuner().reset_if_applied() {
             eprintln!("could not reset the GPU: {e}");
         }
     }
@@ -109,12 +109,17 @@ fn power() -> Power {
     Power::new("/sys".into(), RUN.into())
 }
 
+fn tuner() -> Tuner {
+    Tuner::new(Path::new(RUN), Box::new(gpu::open))
+}
+
 fn serve() -> Result<(), Box<dyn Error>> {
     let text = fs::read_to_string(CONFIG).map_err(|e| format!("cannot read {CONFIG}: {e}"))?;
     let config: Config = serde_json::from_str(&text).map_err(|e| format!("bad {CONFIG}: {e}"))?;
     let listener = systemd_socket().ok_or("no socket from systemd; start skysworthlabs-rootd.socket")?;
     eprintln!("skysworthlabs-rootd ready");
-    let controls = Arc::new(Controls::new(power()).with_network(network(config.allowed_uid)));
+    let controls =
+        Arc::new(Controls::new(power()).with_network(network(config.allowed_uid)).with_gpu(tuner()));
     let followed = Arc::clone(&controls);
     thread::spawn(move || loop {
         thread::sleep(FOLLOW);

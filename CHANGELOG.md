@@ -23,6 +23,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A backup that does not fit on the drive is not started, and snapshots cut off by a crash or a lost drive are cleared before the next one.
 - Fan control uses the names and values of the real kernel drivers. ASUS laptops are now recognised, Dell laptops are no longer offered a Max setting their driver refuses, and desktop boards show fan speeds without fan buttons that could not work. Only HP has been tested on hardware.
 - Cool never raises a power limit. On a processor at or below 25 W it used to allow more power, and such laptops always showed as Cool; it is now unavailable there and says why.
+- GPU tuning reads each setting back and puts everything back if one fails, instead of stopping half-way. Values out of range are refused instead of quietly changed.
+- Resetting the GPU reports what failed, and returns to the settings from before the first change instead of switching other programs' settings off.
 - Starting or stopping the root service no longer resets fans that another program set, and trouble with the fans no longer skips restoring the GPU.
 - Root service errors name the right fix for both installs (`skysworthlabs-root-setup` for a package, `./install-root` from source), and the "service is not running" errors in the app and CLI say how to start it.
 - Device descriptors in `~/.config/skysworthlabs/devices/` are now read by the daemon, and descriptors with malformed USB ids are skipped.
