@@ -228,7 +228,7 @@
                 </div>
               {/if}
               <span class="sub">{m.source} → {m.target}</span>
-              <span class="sub">{m.last_status} · Last run: {formatEpoch(m.last_run_epoch)}</span>
+              <span class="sub">{m.last_status} · Last run: {formatEpoch(m.last_run_epoch)}{#if m.auto_sync && m.backoff?.failures}{" "}· Next try: {formatEpoch(m.backoff.until_epoch)}{/if}</span>
             </li>
           {/each}
         </ul>
@@ -273,7 +273,7 @@
                 </Confirm>
               {/if}
               <span class="sub">{b.source} → {b.target}</span>
-              <span class="sub">{b.last_status} · Last run: {formatEpoch(b.last_run_epoch)}</span>
+              <span class="sub">{b.last_status} · Last run: {formatEpoch(b.last_run_epoch)}{#if b.schedule !== "manual" && b.backoff?.failures}{" "}· Next try: {formatEpoch(b.backoff.until_epoch)}{/if}</span>
               {#if b.snapshots.length > 0}
                 <ul class="snaps">
                   {#each b.snapshots.slice(0, 5) as s (s.id)}

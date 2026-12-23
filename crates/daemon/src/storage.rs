@@ -4,8 +4,8 @@ mod mirror;
 use crate::dbus::{read_udisks_health, udisks_eject, udisks_mount};
 use serde::{Deserialize, Serialize};
 use skysworthlabs_common::{
-    BackupJob, BackupSchedule, BackupSnapshot, MirrorJob, MirrorReview, StorageDrive, StoragePartition,
-    StorageView,
+    Backoff, BackupJob, BackupSchedule, BackupSnapshot, MirrorJob, MirrorReview, StorageDrive,
+    StoragePartition, StorageView,
 };
 use std::collections::HashMap;
 use std::ffi::{CString, OsStr};
@@ -17,6 +17,9 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const SCHEMA: u32 = 1;
+/// Seconds until a job that failed once is tried again, and the longest it ever waits.
+const RETRY_FIRST: u64 = 10 * 60;
+const RETRY_MAX: u64 = 6 * 60 * 60;
 const SNAPSHOT_ROOT: &str = "SkysworthLabs-Backups";
 /// Snapshots made under the project's earlier name: still listed, restored and never pruned.
 const EARLIER_SNAPSHOT_ROOT: &str = "StrikeLabs-Backups";
@@ -133,6 +136,7 @@ impl StorageManager {
             files_copied: 0,
             files_deleted: 0,
             review: None,
+            backoff: Backoff::default(),
         });
         self.save()?;
         Ok(self.read())
@@ -182,6 +186,7 @@ impl StorageManager {
             schedule,
             last_run_epoch: None,
             last_status: "Ready".into(),
+            backoff: Backoff::default(),
             snapshots: Vec::new(),
         });
         self.save()?;
@@ -268,14 +273,10 @@ impl StorageManager {
             if !m.auto_sync || m.review.is_some() {
                 continue;
             }
-            let due = match m.last_run_epoch {
-                None => true,
-                Some(prev) => now.saturating_sub(prev) >= u64::from(m.interval_mins) * 60,
-            };
+            let due = is_due(now, m.last_run_epoch, u64::from(m.interval_mins) * 60, m.backoff);
             if !due || ensure_target_mounted(Path::new(&m.target), &mounts).is_err() {
                 continue;
             }
-            // Retried on the next tick, so only a new reason is saved.
             let before = m.clone();
             let ran = mirror::run(m, None, &mounts);
             let _ = record_mirror(m, ran);
@@ -289,10 +290,7 @@ impl StorageManager {
                 BackupSchedule::Daily => 86_400,
                 BackupSchedule::Weekly => 604_800,
             };
-            let due = match b.last_run_epoch {
-                None => true,
-                Some(prev) => now.saturating_sub(prev) >= interval_secs,
-            };
+            let due = is_due(now, b.last_run_epoch, interval_secs, b.backoff);
             if !due || ensure_target_mounted(Path::new(&b.target), &mounts).is_err() {
                 continue;
             }
@@ -603,6 +601,20 @@ fn now_epoch() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
+/// Whether an automatic run should start. Times that lie ahead come from a clock that was wrong.
+fn is_due(now: u64, last_run: Option<u64>, interval_secs: u64, wait: Backoff) -> bool {
+    if wait.failures > 0 {
+        return now >= wait.until_epoch || wait.until_epoch - now > RETRY_MAX;
+    }
+    last_run.is_none_or(|last| last > now || now - last >= interval_secs)
+}
+
+/// Doubles the wait with every failure in a row.
+fn after_failure(wait: Backoff, now: u64) -> Backoff {
+    let delay = RETRY_FIRST.saturating_mul(1 << wait.failures.min(10)).min(RETRY_MAX);
+    Backoff { failures: wait.failures.saturating_add(1), until_epoch: now + delay }
+}
+
 fn next_id(prefix: &str, existing: &[&str]) -> String {
     let base = now_epoch();
     for offset in 0..1000u64 {
@@ -623,6 +635,7 @@ fn record_mirror(job: &mut MirrorJob, ran: Result<mirror::Run, String>) -> Resul
             job.files_deleted = deleted;
             job.last_status = format!("Synced ({copied} copied, {deleted} removed){}", unread_note(&unread));
             job.review = None;
+            job.backoff = Backoff::default();
             Ok(())
         }
         Ok(mirror::Run::Review(review)) => {
@@ -631,10 +644,12 @@ fn record_mirror(job: &mut MirrorJob, ran: Result<mirror::Run, String>) -> Resul
                 review.remove, review.replace
             );
             job.review = Some(review);
+            job.backoff = Backoff::default();
             Ok(())
         }
         Err(e) => {
             job.last_status.clone_from(&e);
+            job.backoff = after_failure(job.backoff, now_epoch());
             Err(e)
         }
     }
@@ -646,10 +661,12 @@ fn record_backup(job: &mut BackupJob, ran: Result<Taken, String>) -> Result<(), 
         Ok(taken) => {
             job.last_run_epoch = Some(taken.epoch);
             job.last_status = format!("Backed up {} files{}", taken.files, unread_note(&taken.unread));
+            job.backoff = Backoff::default();
             Ok(())
         }
         Err(e) => {
             job.last_status.clone_from(&e);
+            job.backoff = after_failure(job.backoff, now_epoch());
             Err(e)
         }
     }
@@ -1181,6 +1198,7 @@ mod tests {
             files_copied: 0,
             files_deleted: 0,
             review: None,
+            backoff: Backoff::default(),
         }
     }
 
@@ -1711,6 +1729,55 @@ mod tests {
         assert!(mgr.run_backup(&id).unwrap_err().contains("most of the source"));
         assert_eq!(mgr.read().backups[0].snapshots.len(), 1);
         set_mode(&src.join("locked"), 0o700);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_failing_job_waits_longer_each_time() {
+        let hour = 3600;
+        let mut wait = Backoff::default();
+        let mut tries = Vec::new();
+        for now in (1_000_000..1_000_000 + 48 * hour).step_by(30) {
+            if is_due(now, None, 60, wait) {
+                tries.push(now - 1_000_000);
+                wait = after_failure(wait, now);
+            }
+        }
+        assert!(tries.iter().filter(|&&at| at < hour).count() <= 3, "{tries:?}");
+        assert!(tries.windows(2).all(|two| two[1] - two[0] <= RETRY_MAX + 30), "{tries:?}");
+        assert!(tries.len() > 8, "it does not give up: {tries:?}");
+
+        // A clock that was wrong for a while must not stop a job for years.
+        assert!(is_due(1_000, None, 60, Backoff { failures: 1, until_epoch: 9_000_000 }));
+        assert!(is_due(1_000, Some(9_000_000), 60, Backoff::default()));
+        assert!(!is_due(1_030, Some(1_000), 60, Backoff::default()));
+    }
+
+    #[test]
+    fn the_scheduler_backs_off_and_recovers() {
+        let root = tmp_dir("backoff");
+        let (src, drive) = (root.join("docs"), root.join("drive"));
+        fs::create_dir_all(&src).unwrap();
+        fs::write(src.join("a.txt"), "a").unwrap();
+        // A file where the drive folder should be fails every run.
+        fs::write(&drive, "not a folder").unwrap();
+        let mut mgr = manager(&root);
+        mgr.add_backup("n".into(), text(&src), text(&drive), BackupSchedule::Hourly).unwrap();
+        mgr.mirrors.push(MirrorJob { auto_sync: true, ..mirror_job(&src, &drive) });
+        mgr.tick();
+        let first = (mgr.backups[0].backoff, mgr.mirrors[0].backoff);
+        assert_eq!((first.0.failures, first.1.failures), (1, 1));
+        mgr.tick();
+        assert_eq!((mgr.backups[0].backoff, mgr.mirrors[0].backoff), first, "tried again at once");
+
+        // The wait survives a restart of the daemon, and a manual run does not have to wait.
+        let mut mgr = manager(&root);
+        assert_eq!(mgr.backups[0].backoff, first.0);
+        fs::remove_file(&drive).unwrap();
+        fs::create_dir_all(&drive).unwrap();
+        let id = mgr.backups[0].id.clone();
+        let view = mgr.run_backup(&id).unwrap();
+        assert_eq!(view.backups[0].backoff, Backoff::default());
         let _ = fs::remove_dir_all(&root);
     }
 

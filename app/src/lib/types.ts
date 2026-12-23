@@ -389,6 +389,14 @@ export interface MirrorJob {
   files_deleted: number;
   /** Set while the job waits for the person to agree to this. */
   review: MirrorReview | null;
+  backoff: Backoff;
+}
+
+/** Holds back the automatic runs of a job that keeps failing. */
+export interface Backoff {
+  /** Failures in a row. */
+  failures: number;
+  until_epoch: number;
 }
 
 /** What a mirror would do to files that are in its target now. */
@@ -418,6 +426,7 @@ export interface BackupJob {
   schedule: BackupSchedule;
   last_run_epoch: number | null;
   last_status: string;
+  backoff: Backoff;
   snapshots: BackupSnapshot[];
 }
 

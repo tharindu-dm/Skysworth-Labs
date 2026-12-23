@@ -18,6 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Mirrors, backups and restores keep file and folder permissions. On Btrfs and XFS a private file could become readable to other users of the computer, and scripts stopped being executable.
 - Mirrors, backups and restores no longer follow links inside the target, which could lead writes outside the folder you chose.
 - One unreadable file no longer stops a whole mirror or backup. It is left out and named in the job's status, and a mirror keeps the copy it has.
+- A scheduled mirror or backup that keeps failing waits longer each time, from 10 minutes up to 6 hours, instead of running again every 30 seconds and wearing the drive.
 - Root service errors name the right fix for both installs (`skysworthlabs-root-setup` for a package, `./install-root` from source), and the "service is not running" errors in the app and CLI say how to start it.
 - Device descriptors in `~/.config/skysworthlabs/devices/` are now read by the daemon, and descriptors with malformed USB ids are skipped.
 - The root service no longer panics on a GPU whose reported tuning limits are inverted or outside the safety range.

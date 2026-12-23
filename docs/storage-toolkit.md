@@ -4,6 +4,8 @@
 
 Drive health, mirroring, and backups in `crates/daemon/src/storage.rs`. They work with any Linux block device (external USB HDDs/SSDs, NVMe, SATA, SD/MMC).
 
+A scheduled job that fails is tried again after 10 minutes, then 20, 40 and so on up to 6 hours. A drive that is not plugged in does not count as a failure, and running a job by hand never waits.
+
 Jobs are saved in `storage.json` in the Skysworth Labs data folder. If that file cannot be read, it is renamed to `storage.json.bad-<time>` instead of being overwritten.
 
 1. **Drive Discovery & SMART Health:**
