@@ -1062,11 +1062,15 @@ fn copy_folder(src: &Path, dst: &Path) -> io::Result<()> {
         return Ok(());
     }
     DirBuilder::new().mode(0o700).recursive(true).create(dst)?;
-    // As with files: some file systems refuse this, and it then stays private.
+    copy_folder_mode(src, dst);
+    Ok(())
+}
+
+/// As with files: some file systems refuse this, and a new folder then stays private.
+fn copy_folder_mode(src: &Path, dst: &Path) {
     if let Ok(meta) = fs::metadata(src) {
         let _ = fs::set_permissions(dst, Permissions::from_mode(meta.permissions().mode() | 0o700));
     }
-    Ok(())
 }
 
 /// Below the folders the person chose, a link would lead writes to a place they did not.
@@ -1638,6 +1642,23 @@ mod tests {
         mgr.restore_backup(&job, &snap.id, None, false).unwrap();
         // Snapshots from before permissions were kept say nothing about who may enter.
         same(&beside_docs(&root, "restored")[0], 0o700);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_folder_that_became_private_is_private_in_the_mirror_too() {
+        let root = tmp_dir("tightened");
+        let (src, dst) = (root.join("src"), root.join("dst"));
+        fs::create_dir_all(src.join("diary")).unwrap();
+        fs::write(src.join("diary/a"), "a").unwrap();
+        set_mode(&src.join("diary"), 0o755);
+        let job = mirror_job(&src, &dst);
+        mirror::run(&job, None, &[]).unwrap();
+        assert_eq!(mode(&dst.join("diary")), 0o755);
+
+        set_mode(&src.join("diary"), 0o700);
+        mirror::run(&job, None, &[]).unwrap();
+        assert_eq!(mode(&dst.join("diary")), 0o700);
         let _ = fs::remove_dir_all(&root);
     }
 

@@ -1,8 +1,8 @@
 //! One-way folder mirroring. A run is planned first and then does only what was planned, so files
 //! the mirror did not put in the target are not touched before the person has agreed to it.
 use super::{
-    check_prunable, check_separate, copy_folder, copy_readable, ensure_target_mounted, is_from_restore,
-    refuse_link, write_whole, Copied, MountEntry, EARLIER_SNAPSHOT_ROOT, SNAPSHOT_ROOT,
+    check_prunable, check_separate, copy_folder, copy_folder_mode, copy_readable, ensure_target_mounted,
+    is_from_restore, refuse_link, write_whole, Copied, MountEntry, EARLIER_SNAPSHOT_ROOT, SNAPSHOT_ROOT,
 };
 use serde::{Deserialize, Serialize};
 use skysworthlabs_common::{MirrorJob, MirrorReview};
@@ -263,6 +263,8 @@ impl Plan {
     fn copy(&self, src: &Path, dst: &Path) -> io::Result<(u64, Vec<PathBuf>)> {
         for rel in &self.folders {
             copy_folder(&src.join(rel), &dst.join(rel))?;
+            // It may be from an earlier run, and the source more private since.
+            copy_folder_mode(&src.join(rel), &dst.join(rel));
         }
         let (mut copied, mut unread) = (0, Vec::new());
         for rel in self.new.iter().chain(&self.replaced) {
