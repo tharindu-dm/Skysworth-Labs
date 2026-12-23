@@ -22,10 +22,12 @@ Jobs are saved in `storage.json` in the Skysworth Labs data folder. If that file
    - A run that would remove more than half of the mirror (and more than 10 files) also asks first, because that usually means the source is damaged or the wrong drive is mounted.
    - **Delete extra files (`delete_extra`)** removes everything in the target that the source does not have, including files you put there yourself after the first run. It is refused when the source is empty, also when that happens during a run, or when the target is `/`, your home folder, or a folder containing it. `SkysworthLabs-Backups` and `StrikeLabs-Backups` folders are kept, and so are the folders that a restore makes (see below).
    - A link in the target where a folder should be stops the run, so nothing is written outside the folder you chose. The target folder itself may be a link.
+   - Files and folders that cannot be read are left out and named in the job's status. Copies the mirror already has of them are kept.
    - Supports manual **Sync Now** and background **Auto-sync** intervals in `skysworthlabsd`.
 4. **Scheduled Backup & Restore (`BackupJob`):**
    - Supports `Manual`, `Hourly`, `Daily`, and `Weekly` snapshot schedules.
    - Writes a full copy to `<target>/SkysworthLabs-Backups/<job-id>/<timestamp>/` with a `manifest.json`. A snapshot that fails part way is removed.
+   - Files that cannot be read are left out and named in the job's status. If that is most of the source, the backup fails instead.
    - Snapshots in `StrikeLabs-Backups/` (the project's earlier name) are still listed, restored and never pruned. New ones go to `SkysworthLabs-Backups/`.
    - **Restore to new folder** puts a snapshot beside the source as `<source>-restored-<timestamp>` and changes nothing else.
    - **Restore in place** asks first, then puts the snapshot's files back into the source. The current version of every file it replaces is kept in `<source>-replaced-<timestamp>`, and files added since the snapshot stay.
