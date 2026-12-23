@@ -14,6 +14,8 @@
   let busy = $state(false);
   /** The question on screen, as `<action>:<id>`. */
   let asking = $state<string | null>(null);
+  /** The backup job whose snapshots are all listed. */
+  let listing = $state<string | null>(null);
   const unit = $derived(getTempUnit());
 
   // Mirror form
@@ -29,6 +31,7 @@
   let backupSource = $state("~/Documents");
   let backupTarget = $state("");
   let backupSchedule = $state<BackupSchedule>("daily");
+  let backupKeep = $state<number | null>(10);
 
   async function run(cmd: StorageCommand) {
     if (busy) return;
@@ -83,6 +86,7 @@
       source: backupSource,
       target: backupTarget,
       schedule: backupSchedule,
+      keep: backupKeep,
     });
     if (!error) backupName = "";
   }
@@ -251,6 +255,15 @@
             <option value="weekly">Weekly</option>
           </select>
         </label>
+        <label>
+          Keep
+          <select bind:value={backupKeep}>
+            <option value={5}>The newest 5 snapshots</option>
+            <option value={10}>The newest 10 snapshots</option>
+            <option value={30}>The newest 30 snapshots</option>
+            <option value={null}>Every snapshot (fills the drive over time)</option>
+          </select>
+        </label>
         <button class="primary" type="submit" disabled={busy}>Add Backup Job</button>
       </form>
 
@@ -272,11 +285,11 @@
                   restore them.
                 </Confirm>
               {/if}
-              <span class="sub">{b.source} → {b.target}</span>
+              <span class="sub">{b.source} → {b.target} · {b.keep ? `Keeps the newest ${b.keep}` : "Keeps every snapshot"}</span>
               <span class="sub">{b.last_status} · Last run: {formatEpoch(b.last_run_epoch)}{#if b.schedule !== "manual" && b.backoff?.failures}{" "}· Next try: {formatEpoch(b.backoff.until_epoch)}{/if}</span>
               {#if b.snapshots.length > 0}
                 <ul class="snaps">
-                  {#each b.snapshots.slice(0, 5) as s (s.id)}
+                  {#each listing === b.id ? b.snapshots : b.snapshots.slice(0, 5) as s (s.id)}
                     <li>
                       <span class="sub">{formatEpoch(s.created_epoch)} · {s.file_count} files ({formatBytes(s.total_bytes)})</span>
                       <span class="job-actions">
@@ -293,6 +306,9 @@
                       {/if}
                     </li>
                   {/each}
+                  {#if b.snapshots.length > 5 && listing !== b.id}
+                    <li><button onclick={() => (listing = b.id)}>Show all {b.snapshots.length}</button></li>
+                  {/if}
                 </ul>
               {/if}
             </li>

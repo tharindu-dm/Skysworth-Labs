@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Backup jobs can keep only the newest 5, 10 or 30 snapshots; new jobs keep 10. Existing jobs still keep every snapshot.
 - The Arch package now installs the user and root service units, a menu entry and all icon sizes, and ships `skysworthlabs-root-setup` to turn the root service on for your user.
 - A `.deb` builder (`packaging/deb/build.sh`), a complete rpm spec and a tag-triggered workflow that builds the packages and a tarball with checksums. The deb and rpm have not yet been built on Debian or Fedora.
 
@@ -19,6 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Mirrors, backups and restores no longer follow links inside the target, which could lead writes outside the folder you chose.
 - One unreadable file no longer stops a whole mirror or backup. It is left out and named in the job's status, and a mirror keeps the copy it has.
 - A scheduled mirror or backup that keeps failing waits longer each time, from 10 minutes up to 6 hours, instead of running again every 30 seconds and wearing the drive.
+- A backup that does not fit on the drive is not started, and snapshots cut off by a crash or a lost drive are cleared before the next one.
 - Root service errors name the right fix for both installs (`skysworthlabs-root-setup` for a package, `./install-root` from source), and the "service is not running" errors in the app and CLI say how to start it.
 - Device descriptors in `~/.config/skysworthlabs/devices/` are now read by the daemon, and descriptors with malformed USB ids are skipped.
 - The root service no longer panics on a GPU whose reported tuning limits are inverted or outside the safety range.

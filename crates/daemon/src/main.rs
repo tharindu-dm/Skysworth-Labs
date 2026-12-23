@@ -205,8 +205,8 @@ impl DaemonHub {
                         } => guard.add_mirror(name, source, target, delete_extra, auto_sync, interval_mins),
                         Command::RemoveMirrorJob { id } => guard.remove_mirror(&id),
                         Command::RunMirrorJob { id, accept } => guard.run_mirror(&id, accept.as_ref()),
-                        Command::AddBackupJob { name, source, target, schedule } => {
-                            guard.add_backup(name, source, target, schedule)
+                        Command::AddBackupJob { name, source, target, schedule, keep } => {
+                            guard.add_backup(name, source, target, schedule, keep)
                         }
                         Command::RemoveBackupJob { id } => guard.remove_backup(&id),
                         Command::RunBackupJob { id } => guard.run_backup(&id),

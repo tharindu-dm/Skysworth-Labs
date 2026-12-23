@@ -295,8 +295,8 @@ impl<T: Transport> Service<T> {
                 ),
             Command::RemoveMirrorJob { id } => storage.remove_mirror(id),
             Command::RunMirrorJob { id, accept } => storage.run_mirror(id, accept.as_ref()),
-            Command::AddBackupJob { name, source, target, schedule } => {
-                storage.add_backup(name.clone(), source.clone(), target.clone(), *schedule)
+            Command::AddBackupJob { name, source, target, schedule, keep } => {
+                storage.add_backup(name.clone(), source.clone(), target.clone(), *schedule, *keep)
             }
             Command::RemoveBackupJob { id } => storage.remove_backup(id),
             Command::RunBackupJob { id } => storage.run_backup(id),

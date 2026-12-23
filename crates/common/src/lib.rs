@@ -139,6 +139,9 @@ pub enum Command {
         source: String,
         target: String,
         schedule: BackupSchedule,
+        /// How many snapshots to keep; all of them without it.
+        #[serde(default)]
+        keep: Option<u32>,
     },
     RemoveBackupJob {
         id: String,
@@ -508,6 +511,9 @@ pub struct BackupJob {
     pub source: String,
     pub target: String,
     pub schedule: BackupSchedule,
+    /// How many snapshots to keep; all of them without it.
+    #[serde(default)]
+    pub keep: Option<u32>,
     pub last_run_epoch: Option<u64>,
     pub last_status: String,
     #[serde(default)]

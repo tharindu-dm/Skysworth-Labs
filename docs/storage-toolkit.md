@@ -34,6 +34,9 @@ Jobs are saved in `storage.json` in the Skysworth Labs data folder. If that file
    - **Restore to new folder** puts a snapshot beside the source as `<source>-restored-<timestamp>` and changes nothing else.
    - **Restore in place** asks first, then puts the snapshot's files back into the source. The current version of every file it replaces is kept in `<source>-replaced-<timestamp>`, and files added since the snapshot stay.
    - Both folders are private to you. They go inside the source instead (`restored-<timestamp>`, `replaced-<timestamp>`) if beside it is another drive or a folder you may not write to, such as `/home`. The next backup then includes them, so move or delete them when you are done.
-   - Old snapshots are never removed automatically, so watch the free space on the target.
+   - A job keeps its newest 5, 10 or 30 snapshots (`keep`), or all of them. Older ones are removed only after a new one is complete. One with more than twice as many files as the new snapshot is kept, in case the source lost files; you have to delete such a snapshot yourself.
+   - A job made before this setting existed keeps everything, so watch the free space on the target.
+   - A backup is not started when it does not fit in the free space, or when the source is empty. Clones on Btrfs and XFS take no space and are not held back.
+   - A snapshot without a `manifest.json` was cut off. It is not listed, and is removed before the job's next one.
    - Permissions are kept, and each snapshot folder is readable only by you. On drives without permissions (exFAT, FAT32) they are lost.
    - Symlinks and file ownership are not backed up.
