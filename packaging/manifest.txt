@@ -20,4 +20,3 @@
 /usr/share/icons/hicolor/64x64/apps/skysworthlabs.png
 /usr/share/icons/hicolor/scalable/apps/skysworthlabs.svg
 /usr/share/licenses/skysworthlabs/LICENSE
-/usr/share/polkit-1/actions/io.skysworthlabs.rootd.policy

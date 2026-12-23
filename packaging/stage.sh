@@ -37,7 +37,6 @@ sed '/^SocketGroup=@GROUP@$/d' "$here/skysworthlabs-rootd.socket" >"$system_unit
 chmod 644 "$system_units"/skysworthlabs-rootd.*
 
 install -Dm644 "$here/70-skysworthlabs.rules" "$dest/usr/lib/udev/rules.d/70-skysworthlabs.rules"
-install -Dm644 "$here/io.skysworthlabs.rootd.policy" "$dest/usr/share/polkit-1/actions/io.skysworthlabs.rootd.policy"
 install -Dm644 "$here/skysworthlabs-app.desktop" "$dest/usr/share/applications/skysworthlabs-app.desktop"
 install -Dm644 "$here/icons/skysworthlabs.svg" "$dest/usr/share/icons/hicolor/scalable/apps/skysworthlabs.svg"
 for size in 16 24 32 48 64 128 256 512; do
