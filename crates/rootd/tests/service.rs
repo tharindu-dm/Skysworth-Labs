@@ -1,13 +1,15 @@
 use skysworthlabs_common::root::RootResponse;
 use skysworthlabs_common::MAX_MESSAGE;
 use skysworthlabs_rootd::power::Power;
-use skysworthlabs_rootd::{authorize, peer_uid, restore_fans, restore_fans_with, Controls};
+use skysworthlabs_rootd::{authorize, peer_uid, restore_fans, restore_fans_with, serve, Controls};
 use std::fs;
 use std::io::{Read, Write};
-use std::os::unix::net::UnixStream;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Arc;
 use std::thread;
+use std::time::{Duration, Instant};
 
 /// Controls that point nowhere: these tests never change anything.
 fn controls() -> Controls {
@@ -114,6 +116,68 @@ fn a_stranger_is_refused_whatever_they_send() {
 fn a_newer_client_is_told_so_over_the_socket() {
     let reply = exchange(b"{\"v\":99,\"cmd\":\"status\"}\n".to_vec(), 1000, 1000);
     assert_eq!(reply, RootResponse::Unsupported { protocol: 1 });
+}
+
+/// Serves in the background, as if only `allowed` had installed it.
+fn serving(allowed: u32) -> PathBuf {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let path = std::env::temp_dir().join(format!("sl-serve-{}-{n}.sock", std::process::id()));
+    let _ = fs::remove_file(&path);
+    let listener = UnixListener::bind(&path).unwrap();
+    thread::spawn(move || serve(&listener, allowed, &[], &Arc::new(controls())));
+    path
+}
+
+fn me() -> u32 {
+    // SAFETY: takes nothing and cannot fail.
+    unsafe { libc::getuid() }
+}
+
+/// Everything the service says before it closes the connection.
+fn answer(mut stream: UnixStream) -> String {
+    stream.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    let mut said = String::new();
+    let _ = stream.read_to_string(&mut said);
+    said
+}
+
+const STATUS: &[u8] = b"{\"v\":1,\"cmd\":\"status\"}\n";
+
+#[test]
+fn strangers_are_refused_without_waiting_for_their_request() {
+    let path = serving(me() + 1);
+    let mut one = UnixStream::connect(&path).unwrap();
+    one.write_all(STATUS).unwrap();
+    assert!(answer(one).contains("not allowed"));
+
+    // Fifty that connect and say nothing: a few get the refusal, the rest is closed at once.
+    let start = Instant::now();
+    let silent: Vec<_> = (0..50).map(|_| UnixStream::connect(&path).unwrap()).collect();
+    let refused = silent.into_iter().map(answer).filter(|said| said.contains("not allowed")).count();
+    assert!((1..=8).contains(&refused), "{refused}");
+    assert!(start.elapsed() < Duration::from_secs(4), "{:?}", start.elapsed());
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn a_caller_can_hold_only_so_many_connections() {
+    let path = serving(me());
+    let held: Vec<_> = (0..16).map(|_| UnixStream::connect(&path).unwrap()).collect();
+    let mut more = UnixStream::connect(&path).unwrap();
+    let _ = more.write_all(STATUS);
+    assert_eq!(answer(more), "", "closed without an answer");
+    drop(held);
+    let start = Instant::now();
+    loop {
+        let mut again = UnixStream::connect(&path).unwrap();
+        let _ = again.write_all(STATUS);
+        if answer(again).contains("version") {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(4), "the places were not given back");
+    }
+    fs::remove_file(path).unwrap();
 }
 
 #[test]

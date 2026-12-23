@@ -14,12 +14,13 @@ use skysworthlabs_common::root::{
 };
 use skysworthlabs_common::{read_message, write_message};
 use std::fs;
-use std::io;
+use std::io::{self, Read};
 use std::mem;
 use std::os::fd::AsRawFd;
-use std::os::unix::net::UnixStream;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
 use std::time::Duration;
 use tuning::Tuner;
 
@@ -144,14 +145,58 @@ pub fn peer_uid(stream: &UnixStream) -> io::Result<u32> {
     peer_creds(stream).map(|(uid, _)| uid)
 }
 
+/// How many connections are answered at a time; any more are closed. Strangers have places of
+/// their own, so that they cannot take the person's.
+const PLACES: usize = 16;
+const PLACES_FOR_STRANGERS: usize = 4;
+
+/// Answers connections for good. Members of `allowed_gids` count as the allowed user.
+pub fn serve(listener: &UnixListener, allowed_uid: u32, allowed_gids: &[u32], controls: &Arc<Controls>) {
+    // Each served connection holds a clone.
+    let (known, strangers) = (Arc::new(()), Arc::new(()));
+    for stream in listener.incoming() {
+        let (stream, uid, gid) = match stream.and_then(|s| peer_creds(&s).map(|(uid, gid)| (s, uid, gid))) {
+            Ok(caller) => caller,
+            Err(e) => {
+                eprintln!("accept failed: {e}");
+                // Most likely out of file handles, which takes a moment to pass.
+                thread::sleep(Duration::from_millis(200));
+                continue;
+            }
+        };
+        let allowed = if allowed_gids.contains(&gid) { uid } else { allowed_uid };
+        let (places, most) = match authorize(uid, allowed) {
+            true => (&known, PLACES),
+            false => (&strangers, PLACES_FOR_STRANGERS),
+        };
+        if Arc::strong_count(places) > most {
+            continue;
+        }
+        let (place, controls) = (Arc::clone(places), Arc::clone(controls));
+        let started = thread::Builder::new().spawn(move || {
+            let _place = place;
+            if let Err(e) = serve_client(&stream, uid, allowed, &controls) {
+                eprintln!("client error: {e}");
+            }
+        });
+        if let Err(e) = started {
+            eprintln!("cannot answer: {e}");
+        }
+    }
+}
+
 /// Answers the one request on a connection.
 pub fn serve_client(stream: &UnixStream, peer: u32, allowed: u32, controls: &Controls) -> io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(5)))?;
     stream.set_write_timeout(Some(Duration::from_secs(5)))?;
-    // Read even from strangers, so that they receive the refusal.
+    if !authorize(peer, allowed) {
+        // One small read, because a caller who is still sending would miss the refusal.
+        stream.set_read_timeout(Some(Duration::from_secs(1)))?;
+        let _ = (&*stream).read(&mut [0; 4096]);
+        return write_message(stream, &RootResponse::Error("not allowed".into()));
+    }
     let response = match read_message(stream) {
         Ok(None) => return Ok(()),
-        _ if !authorize(peer, allowed) => RootResponse::Error("not allowed".into()),
         Ok(Some(line)) => handle_line(&line, controls),
         Err(e) if e.kind() == io::ErrorKind::InvalidData => RootResponse::Error(format!("bad request: {e}")),
         Err(e) => return Err(e),
