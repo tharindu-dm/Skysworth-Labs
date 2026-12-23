@@ -28,6 +28,32 @@ pub fn is_soundcore_q45(name: &str) -> bool {
     reg.lookup_bt_name(name).is_some_and(|d| d.device.protocol == "soundcore_rfcomm")
 }
 
+/// The headset controls, so that tests can do without a headset.
+pub trait Headsets: Send + Sync {
+    fn read(&self) -> HeadsetView;
+    fn set_ambient(&self, mode: AmbientMode) -> Result<HeadsetView, String>;
+    fn set_volume(&self, pct: u8) -> Result<HeadsetView, String>;
+    fn set_mute(&self, muted: bool) -> Result<HeadsetView, String>;
+}
+
+/// The first paired Bluetooth headset.
+pub struct Bluetooth;
+
+impl Headsets for Bluetooth {
+    fn read(&self) -> HeadsetView {
+        read_headset()
+    }
+    fn set_ambient(&self, mode: AmbientMode) -> Result<HeadsetView, String> {
+        set_ambient(mode)
+    }
+    fn set_volume(&self, pct: u8) -> Result<HeadsetView, String> {
+        set_volume(pct)
+    }
+    fn set_mute(&self, muted: bool) -> Result<HeadsetView, String> {
+        set_mute(muted)
+    }
+}
+
 pub fn read_headset() -> HeadsetView {
     let Some(dev) = find_headset() else {
         return HeadsetView::default();

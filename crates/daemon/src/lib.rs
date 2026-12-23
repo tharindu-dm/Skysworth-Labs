@@ -2,6 +2,7 @@
 pub mod dbus;
 pub mod gear;
 pub mod headset;
+pub mod hub;
 mod keyboard;
 pub mod network;
 pub mod nvml;
