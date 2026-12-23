@@ -77,7 +77,7 @@ pub(super) fn clear_unfinished(job_dir: &Path) {
 
 /// Removes all but the newest `keep` snapshots, counting `newest`, which was just made and holds
 /// `taken`. One with more than twice as many files stays: the source may have lost what it holds. So
-/// does the last one with something that could not be read this time.
+/// do the last ones with something that could not be read this time.
 pub(super) fn remove_old(job: &BackupJob, keep: u32, newest: &Path, taken: &Taken) -> String {
     let Some(job_dir) = newest.parent() else { return String::new() };
     let mut old: Vec<(PathBuf, SnapshotManifest)> = folders(job_dir)
@@ -90,7 +90,7 @@ pub(super) fn remove_old(job: &BackupJob, keep: u32, newest: &Path, taken: &Take
         .collect();
     old.sort_by_key(|(_, m)| std::cmp::Reverse(m.created_epoch));
 
-    let last: Vec<usize> = taken.unread.iter().filter_map(|rel| last_with(rel, &old)).collect();
+    let last: Vec<usize> = taken.unread.iter().flat_map(|rel| last_with(rel, &old)).collect();
     let (mut removed, mut held) = (0, 0);
     for (n, (path, manifest)) in old.iter().enumerate().skip(keep.saturating_sub(1) as usize) {
         if manifest.file_count > taken.files.saturating_mul(2) || last.contains(&n) {
@@ -110,12 +110,19 @@ pub(super) fn remove_old(job: &BackupJob, keep: u32, newest: &Path, taken: &Take
     note
 }
 
-/// The newest of the `old` snapshots that holds all of `rel`, or else the newest with a part of it.
-fn last_with(rel: &Path, old: &[(PathBuf, SnapshotManifest)]) -> Option<usize> {
-    let has = |(path, _): &(PathBuf, SnapshotManifest)| path.join("files").join(rel).exists();
-    let whole =
-        |(_, m): &(PathBuf, SnapshotManifest)| !m.left_out.iter().any(|p| Path::new(p).starts_with(rel));
-    old.iter().position(|s| has(s) && whole(s)).or_else(|| old.iter().position(has))
+/// Which of the `old` snapshots, newest first, hold `rel`: back to one that holds all of it, because
+/// newer ones with only a part may have files that came later.
+fn last_with(rel: &Path, old: &[(PathBuf, SnapshotManifest)]) -> Vec<usize> {
+    let mut found = Vec::new();
+    for (n, (path, manifest)) in old.iter().enumerate() {
+        if path.join("files").join(rel).exists() {
+            found.push(n);
+            if !manifest.left_out.iter().any(|left| Path::new(left).starts_with(rel)) {
+                break;
+            }
+        }
+    }
+    found
 }
 
 /// The real folders in `dir`, leaving out links, and their names.
