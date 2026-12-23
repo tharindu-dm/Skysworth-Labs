@@ -1,4 +1,5 @@
-//! The device owner and fine-grained subsystem hub.
+//! The user daemon: the mouse and keyboard here, everything else in its own module, and the
+//! [`hub`] that sends each request to the right one.
 pub mod dbus;
 pub mod gear;
 pub mod headset;
@@ -30,9 +31,7 @@ pub fn data_path(base: &std::path::Path, rel: &str) -> std::path::PathBuf {
         .unwrap_or(new)
 }
 
-use skysworthlabs_common::{
-    Command, Keyboard, KeyboardLighting, Mouse, Profile, Request, Response, State, PROTOCOL_VERSION,
-};
+use skysworthlabs_common::{Command, Keyboard, KeyboardLighting, Mouse, Profile, Response, State};
 use skysworthlabs_hidpp::device::{Device, Error};
 use skysworthlabs_hidpp::transport::Transport;
 use skysworthlabs_hidpp::{backup, dpi, lighting, onboard, rate};
@@ -43,6 +42,7 @@ pub use watch::Watcher;
 /// Opens the mouse; `Ok(None)` when it is not plugged in.
 pub type Opener<T> = Box<dyn FnMut() -> io::Result<Option<T>> + Send>;
 
+/// The Logitech mouse and keyboard.
 pub struct Service<T> {
     backups: PathBuf,
     open: Opener<T>,
@@ -55,15 +55,6 @@ pub struct Service<T> {
     /// Which devices show unsaved lighting.
     keyboard_previewed: bool,
     mouse_previewed: bool,
-    /// The root service's socket; without one it counts as not installed.
-    root: Option<std::path::PathBuf>,
-    laptop: Option<performance::Laptop>,
-    center: Option<network::Center>,
-    vitals: vitals::VitalsReader,
-    gear: gear::GearReader,
-    overclock: Option<overclock::OverclockReader>,
-    settings: Option<settings::SettingsManager>,
-    storage: Option<storage::StorageManager>,
 }
 
 type Failure = Box<dyn std::error::Error>;
@@ -80,14 +71,6 @@ impl<T: Transport> Service<T> {
             lighting: KeyboardLighting::Default,
             keyboard_previewed: false,
             mouse_previewed: false,
-            root: None,
-            laptop: None,
-            center: None,
-            vitals: vitals::VitalsReader::default(),
-            gear: gear::GearReader::default(),
-            overclock: None,
-            settings: None,
-            storage: None,
         }
     }
 
@@ -195,240 +178,7 @@ impl<T: Transport> Service<T> {
         Ok(self.mouse.as_mut())
     }
 
-    pub fn with_root(mut self, socket: std::path::PathBuf) -> Self {
-        self.root = Some(socket);
-        self
-    }
-
-    pub fn with_overclock(mut self, overclock: overclock::OverclockReader) -> Self {
-        self.overclock = Some(overclock);
-        self
-    }
-
-    pub fn with_settings(mut self, settings: settings::SettingsManager) -> Self {
-        self.settings = Some(settings);
-        self
-    }
-
-    pub fn with_storage(mut self, storage: storage::StorageManager) -> Self {
-        self.storage = Some(storage);
-        self
-    }
-
-    pub fn tick_storage(&mut self) {
-        if let Some(storage) = self.storage.as_mut() {
-            storage.tick();
-        }
-    }
-
-    pub fn with_laptop(mut self, laptop: performance::Laptop) -> Self {
-        self.laptop = Some(laptop);
-        self
-    }
-
-    /// Puts saved laptop settings back if they are no longer in force.
-    pub fn reapply_laptop(&mut self) -> Result<(), String> {
-        self.laptop.as_mut().map_or(Ok(()), performance::Laptop::reapply)
-    }
-
-    /// Laptop requests; `None` for every other command.
-    fn laptop(&mut self, command: &Command) -> Option<Response> {
-        if !matches!(command, Command::Performance | Command::SetMode { .. } | Command::SetFan { .. }) {
-            return None;
-        }
-        let Some(laptop) = self.laptop.as_mut() else {
-            return Some(Response::Unavailable { reason: "Laptop controls are not set up.".into() });
-        };
-        let changed = match command {
-            Command::SetMode { mode } => laptop.set_mode(*mode),
-            Command::SetFan { mode } => laptop.set_fan(*mode),
-            _ => Ok(()),
-        };
-        Some(match changed {
-            Ok(()) => Response::Performance(laptop.read()),
-            Err(e) => Response::Error(e),
-        })
-    }
-
-    pub fn with_network(mut self, center: network::Center) -> Self {
-        self.center = Some(center);
-        self
-    }
-
-    /// Sends the saved network choices again if the root service lost them.
-    pub fn reapply_network(&mut self) -> Result<(), String> {
-        self.center.as_mut().map_or(Ok(()), network::Center::reapply)
-    }
-
-    /// Storage & external drive requests; `None` for every other command.
-    fn storage_cmd(&mut self, command: &Command) -> Option<Response> {
-        let wanted = matches!(
-            command,
-            Command::Storage
-                | Command::MountPartition { .. }
-                | Command::EjectDrive { .. }
-                | Command::AddMirrorJob { .. }
-                | Command::RemoveMirrorJob { .. }
-                | Command::RunMirrorJob { .. }
-                | Command::AddBackupJob { .. }
-                | Command::RemoveBackupJob { .. }
-                | Command::RunBackupJob { .. }
-                | Command::RestoreBackup { .. }
-        );
-        if !wanted {
-            return None;
-        }
-        let storage = self.storage.get_or_insert_with(|| {
-            storage::StorageManager::new("/sys".into(), "/proc".into(), PathBuf::new())
-        });
-        let res = match command {
-            Command::Storage => Ok(storage.read()),
-            Command::MountPartition { dev_path } => storage.mount_partition(dev_path),
-            Command::EjectDrive { name } => storage.eject_drive(name),
-            Command::AddMirrorJob { name, source, target, delete_extra, auto_sync, interval_mins } => storage
-                .add_mirror(
-                    name.clone(),
-                    source.clone(),
-                    target.clone(),
-                    *delete_extra,
-                    *auto_sync,
-                    *interval_mins,
-                ),
-            Command::RemoveMirrorJob { id } => storage.remove_mirror(id),
-            Command::RunMirrorJob { id, accept } => storage.run_mirror(id, accept.as_ref()),
-            Command::AddBackupJob { name, source, target, schedule, keep } => {
-                storage.add_backup(name.clone(), source.clone(), target.clone(), *schedule, *keep)
-            }
-            Command::RemoveBackupJob { id } => storage.remove_backup(id),
-            Command::RunBackupJob { id } => storage.run_backup(id),
-            Command::RestoreBackup { job_id, snapshot_id, destination, overwrite } => {
-                storage.restore_backup(job_id, snapshot_id, destination.as_deref(), *overwrite)
-            }
-            _ => unreachable!(),
-        };
-        Some(match res {
-            Ok(view) => Response::Storage(view),
-            Err(e) => Response::Error(e),
-        })
-    }
-
-    /// Network requests; `None` for every other command.
-    fn network(&mut self, command: &Command) -> Option<Response> {
-        let wanted = matches!(
-            command,
-            Command::Network
-                | Command::SetCenter { .. }
-                | Command::SetOtherApps { .. }
-                | Command::SetAppRule { .. }
-        );
-        if !wanted {
-            return None;
-        }
-        let Some(center) = self.center.as_mut() else {
-            return Some(Response::Unavailable { reason: "Network Center is not set up.".into() });
-        };
-        let changed = match command {
-            Command::SetCenter { enabled } => center.set_enabled(*enabled),
-            Command::SetOtherApps { link } => center.set_other(*link),
-            Command::SetAppRule { id, rule } => center.set_rule(id.clone(), *rule),
-            _ => Ok(()),
-        };
-        Some(match changed {
-            Ok(()) => Response::Network(center.view()),
-            Err(e) => Response::Error(e),
-        })
-    }
-
-    /// Never touches the devices; waits at most the root call's timeouts.
-    fn root_status(&self) -> Response {
-        let status = match &self.root {
-            Some(socket) => root_client::status(socket),
-            None => Err(root_client::NOT_INSTALLED.into()),
-        };
-        match status {
-            Ok(status) => Response::Root(status),
-            Err(reason) => Response::Unavailable { reason },
-        }
-    }
-
     pub fn handle(&mut self, command: Command) -> Response {
-        if command == Command::RootStatus {
-            return self.root_status();
-        }
-        if command == Command::Vitals {
-            return Response::Vitals(self.vitals.read());
-        }
-        if command == Command::Gear {
-            return Response::Gear(self.gear.read());
-        }
-        if command == Command::Headset {
-            return Response::Headset(headset::read_headset());
-        }
-        if let Command::SetHeadsetAmbient { mode } = command {
-            return match headset::set_ambient(mode) {
-                Ok(view) => Response::Headset(view),
-                Err(e) => Response::Error(e),
-            };
-        }
-        if let Command::SetHeadsetVolume { pct } = command {
-            return match headset::set_volume(pct) {
-                Ok(view) => Response::Headset(view),
-                Err(e) => Response::Error(e),
-            };
-        }
-        if let Command::SetHeadsetMute { muted } = command {
-            return match headset::set_mute(muted) {
-                Ok(view) => Response::Headset(view),
-                Err(e) => Response::Error(e),
-            };
-        }
-        if command == Command::Overclock {
-            let reader = self.overclock.get_or_insert_with(|| {
-                overclock::OverclockReader::new("/sys".into(), "/proc".into(), self.root.clone())
-            });
-            return Response::Overclock(reader.read());
-        }
-        if let Command::SetGpuOverclock(tuning) = command {
-            let reader = self.overclock.get_or_insert_with(|| {
-                overclock::OverclockReader::new("/sys".into(), "/proc".into(), self.root.clone())
-            });
-            return match reader.apply_gpu(tuning) {
-                Ok(view) => Response::Overclock(view),
-                Err(e) => Response::Error(e),
-            };
-        }
-        if command == Command::ResetGpuOverclock {
-            let reader = self.overclock.get_or_insert_with(|| {
-                overclock::OverclockReader::new("/sys".into(), "/proc".into(), self.root.clone())
-            });
-            return match reader.reset_gpu() {
-                Ok(view) => Response::Overclock(view),
-                Err(e) => Response::Error(e),
-            };
-        }
-        if command == Command::Settings {
-            return match &self.settings {
-                Some(s) => Response::Settings(s.read()),
-                None => Response::Settings(
-                    settings::SettingsManager::new("/sys".into(), PathBuf::new(), self.root.clone()).read(),
-                ),
-            };
-        }
-        if let Command::SetNotifications { enabled } = command {
-            let Some(s) = self.settings.as_mut() else {
-                return Response::Unavailable { reason: "Settings storage is not set up.".into() };
-            };
-            return match s.set_notifications(enabled) {
-                Ok(view) => Response::Settings(view),
-                Err(e) => Response::Error(e),
-            };
-        }
-        if let Some(response) = self.storage_cmd(&command) {
-            return response;
-        }
-        if let Some(response) = self.laptop(&command).or_else(|| self.network(&command)) {
-            return response;
-        }
         if matches!(
             command,
             Command::PreviewKeyboardLighting { .. }
@@ -506,45 +256,12 @@ impl<T: Transport> Service<T> {
                 mutated = true;
                 edit_profile(&self.backups, mouse, *sector, |old| onboard::apply_lighting(old, zones))?;
             }
-            // Handled above, before the mouse is needed.
-            Command::SetKeyboardLighting { .. }
-            | Command::PreviewKeyboardLighting { .. }
-            | Command::PreviewMouseLighting { .. }
-            | Command::EndPreview
-            | Command::RootStatus
-            | Command::Vitals
-            | Command::Gear
-            | Command::Performance
-            | Command::SetMode { .. }
-            | Command::SetFan { .. }
-            | Command::Network
-            | Command::SetCenter { .. }
-            | Command::SetOtherApps { .. }
-            | Command::SetAppRule { .. }
-            | Command::Headset
-            | Command::SetHeadsetAmbient { .. }
-            | Command::SetHeadsetVolume { .. }
-            | Command::SetHeadsetMute { .. }
-            | Command::Overclock
-            | Command::SetGpuOverclock(_)
-            | Command::ResetGpuOverclock
-            | Command::Settings
-            | Command::SetNotifications { .. }
-            | Command::Storage
-            | Command::MountPartition { .. }
-            | Command::EjectDrive { .. }
-            | Command::AddMirrorJob { .. }
-            | Command::RemoveMirrorJob { .. }
-            | Command::RunMirrorJob { .. }
-            | Command::AddBackupJob { .. }
-            | Command::RemoveBackupJob { .. }
-            | Command::RunBackupJob { .. }
-            | Command::RestoreBackup { .. } => {}
             Command::ActivateProfile { sector } => {
                 mutated = true;
                 require_profile(mouse, *sector)?;
                 onboard::activate(mouse, *sector)?;
             }
+            _ => return Err("this request is not for the mouse or keyboard".into()),
         }
         let mouse_state = if !mutated {
             if let Some(mut cached) = self.cached_mouse.clone() {
@@ -709,13 +426,4 @@ fn read_mouse<T: Transport>(mouse: &mut Device<T>) -> Result<Mouse, Error> {
         active_sector,
         profiles,
     })
-}
-
-/// Decodes one request line and handles it.
-pub fn handle_line<T: Transport>(service: &mut Service<T>, line: &str) -> Response {
-    match serde_json::from_str::<Request>(line) {
-        Ok(r) if r.v == PROTOCOL_VERSION => service.handle(r.command),
-        Ok(r) => Response::Error(format!("unsupported protocol version {}", r.v)),
-        Err(e) => Response::Error(format!("bad request: {e}")),
-    }
 }

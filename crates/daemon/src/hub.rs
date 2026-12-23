@@ -186,12 +186,21 @@ impl<T: Transport> Hub<T> {
         }
     }
 
-    /// Puts saved laptop and network choices back if they are no longer in force.
+    /// Puts the saved laptop mode back if it is no longer in force.
+    pub fn reapply_laptop(&self) -> Result<(), String> {
+        lock(&self.laptop).reapply()
+    }
+
+    /// Sends the saved network choices again if the root service lost them.
+    pub fn reapply_network(&self) -> Result<(), String> {
+        lock(&self.network).reapply()
+    }
+
     pub fn reapply_system(&self) {
-        if let Err(e) = lock(&self.laptop).reapply() {
+        if let Err(e) = self.reapply_laptop() {
             eprintln!("could not reapply laptop mode: {e}");
         }
-        if let Err(e) = lock(&self.network).reapply() {
+        if let Err(e) = self.reapply_network() {
             eprintln!("could not reapply network center: {e}");
         }
     }
