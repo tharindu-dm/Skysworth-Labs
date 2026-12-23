@@ -22,7 +22,8 @@ const EXAMPLES: usize = 5;
 
 #[derive(Serialize, Deserialize)]
 struct Marker {
-    job_id: String,
+    /// Several jobs can fill one folder if they only copy.
+    jobs: Vec<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -52,38 +53,67 @@ pub(super) fn run(
     check_separate(src, dst)?;
     if job.delete_extra {
         check_prunable(dst)?;
-        let empty = |dir: &Path| fs::read_dir(dir).map(|mut entries| entries.next().is_none());
-        if empty(src).map_err(|e| format!("could not read source folder: {e}"))?
-            && !empty(dst).unwrap_or(true)
-        {
-            return Err("source folder is empty, so nothing was removed from the target".into());
+        if fs::read_dir(dst).is_ok_and(|mut entries| entries.next().is_some()) {
+            check_not_empty(src)?;
         }
     }
 
     let plan = Plan::new(src, dst, job.delete_extra).map_err(|e| format!("mirror failed: {e}"))?;
-    let owned = owner(dst).as_deref() == Some(job.id.as_str());
-    if let Some(review) = plan.review(owned, job.last_run_epoch.is_some()) {
+    let owners = owners(dst);
+    let listed = owners.as_ref().is_some_and(|jobs| jobs.contains(&job.id));
+    let trusted = Trusted {
+        // Mirrors from before the marker existed did put the files there that they now update.
+        replace: listed || (owners.is_none() && job.last_run_epoch.is_some()),
+        remove: listed && owners.as_ref().is_some_and(|jobs| jobs.len() == 1),
+    };
+    if let Some(review) = plan.review(&trusted) {
         if accept != Some(&review) {
             return Ok(Run::Review(review));
         }
     }
 
     fs::create_dir_all(dst).map_err(|e| format!("could not create target folder: {e}"))?;
-    if !owned {
-        serde_json::to_vec(&Marker { job_id: job.id.clone() })
+    let (copied, deleted) = plan.apply(src, dst)?;
+
+    // Only now: until a first run is complete, there are files the person was asked about.
+    let mut jobs = owners.clone().unwrap_or_default();
+    if job.delete_extra {
+        // What others put there is gone, or is in this source as well.
+        jobs.retain(|id| *id == job.id);
+    }
+    if !jobs.contains(&job.id) {
+        jobs.push(job.id.clone());
+    }
+    if owners.as_ref() != Some(&jobs) {
+        serde_json::to_vec(&Marker { jobs })
             .map_err(io::Error::from)
             .and_then(|marker| write_whole(&dst.join(MARKER), &marker))
             .map_err(|e| format!("could not mark the target folder: {e}"))?;
     }
-    let copied = plan.copy(src, dst).map_err(|e| format!("mirror failed: {e}"))?;
-    let deleted = plan.remove(dst).map_err(|e| format!("mirror cleanup failed: {e}"))?;
     Ok(Run::Done { copied, deleted })
 }
 
-/// The job whose files `dst` holds, if a mirror has ever filled it.
-fn owner(dst: &Path) -> Option<String> {
+/// The jobs whose files `dst` holds, if a mirror has ever filled it.
+fn owners(dst: &Path) -> Option<Vec<String>> {
     let marker = fs::read(dst.join(MARKER)).ok()?;
-    serde_json::from_slice::<Marker>(&marker).ok().map(|m| m.job_id)
+    serde_json::from_slice::<Marker>(&marker).ok().map(|m| m.jobs)
+}
+
+/// Refuses a source without anything to mirror. That is a lost source or the wrong one, and the
+/// target would be emptied to match it.
+fn check_not_empty(src: &Path) -> Result<(), String> {
+    let counts = |e: fs::DirEntry| e.file_name() != MARKER && e.file_type().is_ok_and(|t| !t.is_symlink());
+    let mut entries = fs::read_dir(src).map_err(|e| format!("could not read source folder: {e}"))?;
+    if entries.any(|entry| entry.is_ok_and(counts)) {
+        return Ok(());
+    }
+    Err("source folder is empty, so nothing was removed from the target".into())
+}
+
+/// What a job may do in the target without asking, because the files there are its own.
+struct Trusted {
+    replace: bool,
+    remove: bool,
 }
 
 /// What one run would do. All paths are relative to both folders.
@@ -170,10 +200,9 @@ impl Plan {
 
     /// What the person has to agree to first: touching files the mirror did not put there, or
     /// removing most of what it did, which looks more like a lost source than like tidying up.
-    fn review(&self, owned: bool, ran_before: bool) -> Option<MirrorReview> {
+    fn review(&self, trusted: &Trusted) -> Option<MirrorReview> {
         let (remove, replace) = (self.extra.len() as u64, self.replaced.len() as u64);
-        // Mirrors from before the marker existed did put the files there that they now update.
-        let strange = !owned && (remove > 0 || (replace > 0 && !ran_before));
+        let strange = (remove > 0 && !trusted.remove) || (replace > 0 && !trusted.replace);
         let most = remove > FEW && remove * 2 > self.present;
         let mut plan = DefaultHasher::new();
         (&self.extra, &self.replaced).hash(&mut plan);
@@ -189,6 +218,17 @@ impl Plan {
                 .map(|path| path.to_string_lossy().into_owned())
                 .collect(),
         })
+    }
+
+    /// Returns how many files it copied, and how many files and folders it removed.
+    fn apply(&self, src: &Path, dst: &Path) -> Result<(u64, u64), String> {
+        let copied = self.copy(src, dst).map_err(|e| format!("mirror failed: {e}"))?;
+        if !self.extra.is_empty() {
+            // Copying takes time, and the drive may have been unplugged since the plan was made.
+            check_not_empty(src)?;
+        }
+        let deleted = self.remove(dst).map_err(|e| format!("mirror cleanup failed: {e}"))?;
+        Ok((copied, deleted))
     }
 
     fn copy(&self, src: &Path, dst: &Path) -> io::Result<u64> {
@@ -368,8 +408,104 @@ mod tests {
         // A mirror of the mirror gets a marker of its own.
         let third = MirrorJob { id: "mirror-3".into(), ..mirror_job(&root.join("dst"), &root.join("far")) };
         assert_eq!(run(&third, None, &[]), Ok(Run::Done { copied: 2, deleted: 0 }));
-        assert_eq!(owner(&root.join("far")).as_deref(), Some("mirror-3"));
+        assert_eq!(owners(&root.join("far")), Some(vec!["mirror-3".to_string()]));
         assert_eq!(run(&third, None, &[]), Ok(Run::Done { copied: 0, deleted: 0 }));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// Two jobs that only copy, into one folder.
+    fn sharing(tag: &str) -> (PathBuf, MirrorJob, MirrorJob) {
+        let root = tmp_dir(tag);
+        let job = |n: u8| {
+            let src = root.join(format!("src{n}"));
+            fs::create_dir_all(&src).unwrap();
+            fs::write(src.join(format!("{n}.txt")), "own").unwrap();
+            let base = mirror_job(&src, &root.join("dst"));
+            MirrorJob { id: format!("mirror-{n}"), delete_extra: false, last_run_epoch: Some(1), ..base }
+        };
+        (root.clone(), job(1), job(2))
+    }
+
+    #[test]
+    fn a_folder_of_another_job_is_asked_about_even_after_earlier_runs() {
+        let (root, first, second) = sharing("mirror-foreign");
+        run(&first, None, &[]).unwrap();
+        fs::write(root.join("src2/1.txt"), "something else").unwrap();
+        let Ok(Run::Review(review)) = run(&second, None, &[]) else { panic!("replaced it") };
+        assert_eq!((review.remove, review.replace), (0, 1));
+        assert_eq!(read(root.join("dst/1.txt")), "own");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn jobs_that_only_copy_can_share_a_folder() {
+        let (root, first, second) = sharing("mirror-shared");
+        run(&first, None, &[]).unwrap();
+        run(&second, None, &[]).unwrap();
+        // Each updates its own files without asking, whoever ran last.
+        for (job, file) in [(&first, "1.txt"), (&second, "2.txt"), (&first, "1.txt")] {
+            let grown = read(Path::new(&job.source).join(file)) + " and more";
+            fs::write(Path::new(&job.source).join(file), &grown).unwrap();
+            run(job, None, &[]).unwrap();
+            assert_eq!(read(root.join("dst").join(file)), grown);
+        }
+        // A third one that also deletes would take their files, however few they are.
+        let third = MirrorJob { id: "mirror-3".into(), delete_extra: true, ..first.clone() };
+        assert!(matches!(run(&third, None, &[]), Ok(Run::Review(_))));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_first_run_that_fails_does_not_make_the_folder_its_own() {
+        use std::os::unix::fs::PermissionsExt;
+        let (root, job) = populated("mirror-half");
+        let Ok(Run::Review(review)) = run(&job, None, &[]) else { panic!("no review") };
+        let album = root.join("dst/album");
+        fs::set_permissions(&album, fs::Permissions::from_mode(0o500)).unwrap();
+        let failed = run(&job, Some(&review), &[]).is_err();
+        fs::set_permissions(&album, fs::Permissions::from_mode(0o700)).unwrap();
+        // Root may delete it anyway.
+        if failed {
+            assert!(
+                matches!(run(&job, None, &[]), Ok(Run::Review(_))),
+                "it was agreed to once, not for good"
+            );
+            assert_eq!(read(album.join("photo.jpg")), "only copy");
+        }
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_source_with_nothing_to_mirror_does_not_empty_the_target() {
+        let root = tmp_dir("mirror-marker-only");
+        let (src, dst) = (root.join("src"), root.join("dst"));
+        fs::create_dir_all(&src).unwrap();
+        fs::write(src.join("a.txt"), "a").unwrap();
+        let job = mirror_job(&src, &dst);
+        run(&job, None, &[]).unwrap();
+        // The source is a mirror itself and lost its files, but not the marker.
+        fs::rename(src.join("a.txt"), src.join(MARKER)).unwrap();
+        std::os::unix::fs::symlink("/", src.join("link")).unwrap();
+        assert!(run(&job, None, &[]).unwrap_err().contains("source folder is empty"));
+        assert!(dst.join("a.txt").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_source_that_goes_away_during_a_run_does_not_empty_the_target() {
+        let root = tmp_dir("mirror-gone");
+        let (src, dst) = (root.join("src"), root.join("dst"));
+        fs::create_dir_all(&src).unwrap();
+        fs::create_dir_all(&dst).unwrap();
+        fs::write(src.join("a.txt"), "a").unwrap();
+        fs::write(dst.join("b.txt"), "b").unwrap();
+        let plan = Plan::new(&src, &dst, true).unwrap();
+        // An unplugged drive leaves an empty folder, or none.
+        fs::remove_file(src.join("a.txt")).unwrap();
+        assert!(plan.apply(&src, &dst).unwrap_err().contains("source folder is empty"));
+        fs::remove_dir(&src).unwrap();
+        assert!(plan.apply(&src, &dst).is_err());
+        assert_eq!(read(dst.join("b.txt")), "b");
         let _ = fs::remove_dir_all(&root);
     }
 

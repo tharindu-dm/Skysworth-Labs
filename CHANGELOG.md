@@ -13,7 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
-- **A folder mirror no longer deletes or replaces files it did not put in the target without asking.** It also asks before removing more than half of a mirror.
+- **A folder mirror asks before its first run deletes or replaces files that are already in the target.** It also asks before it removes more than half of a mirror, if that is more than 10 files.
 - **Restoring a backup no longer overwrites your current files with one click.** It goes to a new folder; restoring in place asks first and keeps every file it replaces.
 - Root service errors name the right fix for both installs (`skysworthlabs-root-setup` for a package, `./install-root` from source), and the "service is not running" errors in the app and CLI say how to start it.
 - Device descriptors in `~/.config/skysworthlabs/devices/` are now read by the daemon, and descriptors with malformed USB ids are skipped.
