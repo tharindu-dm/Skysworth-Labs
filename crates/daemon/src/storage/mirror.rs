@@ -1,8 +1,9 @@
 //! One-way folder mirroring. A run is planned first and then does only what was planned, so files
 //! the mirror did not put in the target are not touched before the person has agreed to it.
 use super::{
-    check_prunable, check_separate, copy_folder, copy_folder_mode, copy_readable, ensure_target_mounted,
-    is_from_restore, refuse_link, write_whole, Copied, MountEntry, EARLIER_SNAPSHOT_ROOT, SNAPSHOT_ROOT,
+    check_prunable, check_separate, copy_folder, copy_folder_mode, copy_readable, ensure_source_mounted,
+    ensure_target_mounted, is_from_restore, refuse_link, write_whole, Copied, MountEntry,
+    EARLIER_SNAPSHOT_ROOT, SNAPSHOT_ROOT,
 };
 use serde::{Deserialize, Serialize};
 use skysworthlabs_common::{MirrorJob, MirrorReview};
@@ -49,7 +50,7 @@ pub(super) fn run(
     if !src.is_dir() {
         return Err(format!("source folder is missing: {}", src.display()));
     }
-    ensure_target_mounted(src, mounts).map_err(|_| "source drive is not mounted".to_string())?;
+    ensure_source_mounted(src, mounts)?;
     ensure_target_mounted(dst, mounts)?;
     // Checked on every run: saved jobs and the folders behind their paths can change.
     check_separate(src, dst)?;
