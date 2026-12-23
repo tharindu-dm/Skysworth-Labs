@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **A folder mirror asks before its first run deletes or replaces files that are already in the target.** It also asks before it removes more than half of a mirror, if that is more than 10 files.
 - **Restoring a backup no longer overwrites your current files with one click.** It goes to a new folder; restoring in place asks first and keeps every file it replaces.
 - Mirrors, backups and restores keep file and folder permissions. On Btrfs and XFS a private file could become readable to other users of the computer, and scripts stopped being executable.
+- Mirrors, backups and restores no longer follow links inside the target, which could lead writes outside the folder you chose.
 - Root service errors name the right fix for both installs (`skysworthlabs-root-setup` for a package, `./install-root` from source), and the "service is not running" errors in the app and CLI say how to start it.
 - Device descriptors in `~/.config/skysworthlabs/devices/` are now read by the daemon, and descriptors with malformed USB ids are skipped.
 - The root service no longer panics on a GPU whose reported tuning limits are inverted or outside the safety range.
