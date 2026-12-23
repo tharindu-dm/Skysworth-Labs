@@ -56,9 +56,7 @@ pub(super) fn run(
     }
 
     let plan = Plan::new(src, dst, job.delete_extra).map_err(|e| format!("mirror failed: {e}"))?;
-    if plan.removes() {
-        check_not_empty(src)?;
-    }
+    plan.check_source(src)?;
     let owners = owners(dst);
     let listed = owners.as_ref().is_some_and(|jobs| jobs.contains(&job.id));
     let trusted = Trusted {
@@ -99,17 +97,6 @@ fn owners(dst: &Path) -> Option<Vec<String>> {
     serde_json::from_slice::<Marker>(&marker).ok().map(|m| m.jobs)
 }
 
-/// Refuses a source without anything to mirror. That is a lost source or the wrong one, and the
-/// target would be emptied to match it.
-fn check_not_empty(src: &Path) -> Result<(), String> {
-    let counts = |e: fs::DirEntry| e.file_name() != MARKER && e.file_type().is_ok_and(|t| !t.is_symlink());
-    let mut entries = fs::read_dir(src).map_err(|e| format!("could not read source folder: {e}"))?;
-    if entries.any(|entry| entry.is_ok_and(counts)) {
-        return Ok(());
-    }
-    Err("source folder is empty, so nothing was removed from the target".into())
-}
-
 /// What a job may do in the target without asking, because the files there are its own.
 struct Trusted {
     replace: bool,
@@ -127,6 +114,8 @@ struct Plan {
     extra_folders: Vec<PathBuf>,
     /// Files in the target now.
     present: u64,
+    /// Whether the source had nothing to mirror when the plan was made.
+    from_nothing: bool,
 }
 
 impl Plan {
@@ -134,6 +123,7 @@ impl Plan {
         let mut plan = Self::default();
         let mut seen = HashSet::new();
         plan.compare(src, dst, Path::new(""), &mut seen)?;
+        plan.from_nothing = seen.is_empty();
         if delete_extra && dst.is_dir() {
             plan.find_extra(dst, Path::new(""), &seen)?;
         }
@@ -222,17 +212,26 @@ impl Plan {
         })
     }
 
-    fn removes(&self) -> bool {
-        !(self.extra.is_empty() && self.extra_folders.is_empty())
+    /// Refuses to remove anything for a source without anything to mirror, now or when the plan was
+    /// made. That is a lost source or the wrong one, and the target would be emptied to match it.
+    fn check_source(&self, src: &Path) -> Result<(), String> {
+        if self.extra.is_empty() && self.extra_folders.is_empty() {
+            return Ok(());
+        }
+        let counts =
+            |e: fs::DirEntry| e.file_name() != MARKER && e.file_type().is_ok_and(|t| !t.is_symlink());
+        let mut entries = fs::read_dir(src).map_err(|e| format!("could not read source folder: {e}"))?;
+        if self.from_nothing || !entries.any(|entry| entry.is_ok_and(counts)) {
+            return Err("source folder is empty, so nothing was removed from the target".into());
+        }
+        Ok(())
     }
 
     /// Returns how many files it copied, and how many files and folders it removed.
     fn apply(&self, src: &Path, dst: &Path) -> Result<(u64, u64), String> {
         let copied = self.copy(src, dst).map_err(|e| format!("mirror failed: {e}"))?;
-        if self.removes() {
-            // Copying takes time, and the drive may have been unplugged since the plan was made.
-            check_not_empty(src)?;
-        }
+        // Copying takes time, and the drive may have been unplugged since the plan was made.
+        self.check_source(src)?;
         let deleted = self.remove(dst).map_err(|e| format!("mirror cleanup failed: {e}"))?;
         Ok((copied, deleted))
     }
@@ -552,6 +551,21 @@ mod tests {
         fs::remove_dir(&src).unwrap();
         assert!(plan.apply(&src, &dst).is_err());
         assert_eq!(read(dst.join("b.txt")), "b");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_plan_made_while_the_source_was_empty_removes_nothing() {
+        let root = tmp_dir("mirror-back");
+        let (src, dst) = (root.join("src"), root.join("dst"));
+        fs::create_dir_all(&src).unwrap();
+        fs::create_dir_all(&dst).unwrap();
+        fs::write(dst.join("a.txt"), "a").unwrap();
+        let plan = Plan::new(&src, &dst, true).unwrap();
+        // The drive is back, and the plan still counts its files as gone.
+        fs::write(src.join("a.txt"), "a").unwrap();
+        assert!(plan.apply(&src, &dst).is_err_and(|e| e.contains("source folder is empty")));
+        assert_eq!(read(dst.join("a.txt")), "a");
         let _ = fs::remove_dir_all(&root);
     }
 
