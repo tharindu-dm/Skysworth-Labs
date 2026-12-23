@@ -1,0 +1,380 @@
+//! One-way folder mirroring. A run is planned first and then does only what was planned, so files
+//! the mirror did not put in the target are not touched before the person has agreed to it.
+use super::{
+    check_prunable, check_separate, copy_file_atomic, ensure_target_mounted, write_whole, MountEntry,
+    EARLIER_SNAPSHOT_ROOT, SNAPSHOT_ROOT,
+};
+use serde::{Deserialize, Serialize};
+use skysworthlabs_common::{MirrorJob, MirrorReview};
+use std::collections::HashSet;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
+
+/// Names the job a target folder belongs to. It lies in the folder, so it goes where the drive goes.
+const MARKER: &str = ".skysworthlabs-mirror.json";
+/// Removing this many files is ordinary, however small the mirror is.
+const FEW: u64 = 10;
+/// Files named in a review.
+const EXAMPLES: usize = 5;
+
+#[derive(Serialize, Deserialize)]
+struct Marker {
+    job_id: String,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Run {
+    Done {
+        copied: u64,
+        deleted: u64,
+    },
+    /// Nothing was changed, because someone has to agree to this first.
+    Review(MirrorReview),
+}
+
+/// Mirrors once. `accept` is the review the person agreed to; a run that would go further asks again.
+pub(super) fn run(
+    job: &MirrorJob,
+    accept: Option<&MirrorReview>,
+    mounts: &[MountEntry],
+) -> Result<Run, String> {
+    let src = Path::new(&job.source);
+    let dst = Path::new(&job.target);
+    if !src.is_dir() {
+        return Err(format!("source folder is missing: {}", src.display()));
+    }
+    ensure_target_mounted(src, mounts).map_err(|_| "source drive is not mounted".to_string())?;
+    ensure_target_mounted(dst, mounts)?;
+    // Checked on every run: saved jobs and the folders behind their paths can change.
+    check_separate(src, dst)?;
+    if job.delete_extra {
+        check_prunable(dst)?;
+        let empty = |dir: &Path| fs::read_dir(dir).map(|mut entries| entries.next().is_none());
+        if empty(src).map_err(|e| format!("could not read source folder: {e}"))?
+            && !empty(dst).unwrap_or(true)
+        {
+            return Err("source folder is empty, so nothing was removed from the target".into());
+        }
+    }
+
+    let plan = Plan::new(src, dst, job.delete_extra).map_err(|e| format!("mirror failed: {e}"))?;
+    let owned = owner(dst).as_deref() == Some(job.id.as_str());
+    if let Some(review) = plan.review(owned, job.last_run_epoch.is_some()) {
+        if !accept.is_some_and(|a| review.remove <= a.remove && review.replace <= a.replace) {
+            return Ok(Run::Review(review));
+        }
+    }
+
+    fs::create_dir_all(dst).map_err(|e| format!("could not create target folder: {e}"))?;
+    if !owned {
+        serde_json::to_vec(&Marker { job_id: job.id.clone() })
+            .map_err(io::Error::from)
+            .and_then(|marker| write_whole(&dst.join(MARKER), &marker))
+            .map_err(|e| format!("could not mark the target folder: {e}"))?;
+    }
+    let copied = plan.copy(src, dst).map_err(|e| format!("mirror failed: {e}"))?;
+    let deleted = plan.remove(dst).map_err(|e| format!("mirror cleanup failed: {e}"))?;
+    Ok(Run::Done { copied, deleted })
+}
+
+/// The job whose files `dst` holds, if a mirror has ever filled it.
+fn owner(dst: &Path) -> Option<String> {
+    let marker = fs::read(dst.join(MARKER)).ok()?;
+    serde_json::from_slice::<Marker>(&marker).ok().map(|m| m.job_id)
+}
+
+/// What one run would do. All paths are relative to both folders.
+#[derive(Default)]
+struct Plan {
+    folders: Vec<PathBuf>,
+    new: Vec<PathBuf>,
+    replaced: Vec<PathBuf>,
+    extra: Vec<PathBuf>,
+    /// Innermost first, so each is empty when its turn comes.
+    extra_folders: Vec<PathBuf>,
+    /// Files in the target now.
+    present: u64,
+}
+
+impl Plan {
+    fn new(src: &Path, dst: &Path, delete_extra: bool) -> io::Result<Self> {
+        let mut plan = Self::default();
+        let mut seen = HashSet::new();
+        plan.compare(src, dst, Path::new(""), &mut seen)?;
+        if delete_extra && dst.is_dir() {
+            plan.find_extra(dst, Path::new(""), &seen)?;
+        }
+        Ok(plan)
+    }
+
+    fn compare(&mut self, src: &Path, dst: &Path, dir: &Path, seen: &mut HashSet<PathBuf>) -> io::Result<()> {
+        for entry in fs::read_dir(src.join(dir))? {
+            let entry = entry?;
+            let kind = entry.file_type()?;
+            let rel = dir.join(entry.file_name());
+            // The marker of a source that is itself a mirror says nothing about this target.
+            if kind.is_symlink() || rel == Path::new(MARKER) {
+                continue;
+            }
+            seen.insert(rel.clone());
+            if kind.is_dir() {
+                self.folders.push(rel.clone());
+                self.compare(src, dst, &rel, seen)?;
+            } else if kind.is_file() {
+                match fs::metadata(dst.join(&rel)) {
+                    Ok(there) if looks_same(&entry.metadata()?, &there) => {}
+                    Ok(_) => self.replaced.push(rel),
+                    Err(_) => self.new.push(rel),
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Finds what the source does not have. Backup snapshots stay wherever they are.
+    fn find_extra(&mut self, dst: &Path, dir: &Path, seen: &HashSet<PathBuf>) -> io::Result<()> {
+        for entry in fs::read_dir(dst.join(dir))? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let rel = dir.join(&name);
+            let extra = !seen.contains(&rel);
+            if rel == Path::new(MARKER) || (extra && (name == SNAPSHOT_ROOT || name == EARLIER_SNAPSHOT_ROOT))
+            {
+                continue;
+            }
+            if entry.file_type()?.is_dir() {
+                match self.find_extra(dst, &rel, seen) {
+                    Ok(()) => {}
+                    // Such as `lost+found`: what cannot be read cannot be emptied either.
+                    Err(e) if extra && e.kind() == io::ErrorKind::PermissionDenied => continue,
+                    Err(e) => return Err(e),
+                }
+                if extra {
+                    self.extra_folders.push(rel);
+                }
+            } else {
+                self.present += 1;
+                if extra {
+                    self.extra.push(rel);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// What the person has to agree to first: touching files the mirror did not put there, or
+    /// removing most of what it did, which looks more like a lost source than like tidying up.
+    fn review(&self, owned: bool, ran_before: bool) -> Option<MirrorReview> {
+        let (remove, replace) = (self.extra.len() as u64, self.replaced.len() as u64);
+        // Mirrors from before the marker existed did put the files there that they now update.
+        let strange = !owned && (remove > 0 || (replace > 0 && !ran_before));
+        let most = remove > FEW && remove * 2 > self.present;
+        (strange || most).then(|| MirrorReview {
+            remove,
+            replace,
+            examples: self
+                .extra
+                .iter()
+                .chain(&self.replaced)
+                .take(EXAMPLES)
+                .map(|path| path.to_string_lossy().into_owned())
+                .collect(),
+        })
+    }
+
+    fn copy(&self, src: &Path, dst: &Path) -> io::Result<u64> {
+        for rel in &self.folders {
+            fs::create_dir_all(dst.join(rel))?;
+        }
+        let mut copied = 0;
+        for rel in self.new.iter().chain(&self.replaced) {
+            let from = src.join(rel);
+            match copy_file_atomic(&from, &dst.join(rel)) {
+                Ok(_) => copied += 1,
+                // Gone since the plan was made; the next run deals with its copy.
+                Err(e) if e.kind() == io::ErrorKind::NotFound && !from.exists() => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(copied)
+    }
+
+    fn remove(&self, dst: &Path) -> io::Result<u64> {
+        let mut deleted = 0;
+        for rel in &self.extra {
+            match fs::remove_file(dst.join(rel)) {
+                Ok(()) => deleted += 1,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e),
+            }
+        }
+        for rel in &self.extra_folders {
+            match fs::remove_dir(dst.join(rel)) {
+                Ok(()) => deleted += 1,
+                Err(e) if matches!(e.kind(), io::ErrorKind::DirectoryNotEmpty | io::ErrorKind::NotFound) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(deleted)
+    }
+}
+
+fn looks_same(a: &fs::Metadata, b: &fs::Metadata) -> bool {
+    let secs = |m: &fs::Metadata| {
+        m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|age| age.as_secs())
+    };
+    // 2-second window for exFAT / FAT32 timestamp granularity.
+    a.len() == b.len() && matches!((secs(a), secs(b)), (Some(a), Some(b)) if a.abs_diff(b) <= 2)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{manager, mirror_job, tmp_dir};
+    use super::*;
+
+    /// A source with one file, and a target that already holds the person's own files.
+    fn populated(tag: &str) -> (PathBuf, MirrorJob) {
+        let root = tmp_dir(tag);
+        let (src, dst) = (root.join("src"), root.join("dst"));
+        fs::create_dir_all(src.join("sub")).unwrap();
+        fs::create_dir_all(dst.join("album")).unwrap();
+        fs::write(src.join("report.txt"), "from the source").unwrap();
+        fs::write(src.join("sub/new.txt"), "new").unwrap();
+        fs::write(dst.join("report.txt"), "my own report").unwrap();
+        fs::write(dst.join("album/photo.jpg"), "only copy").unwrap();
+        (root.clone(), mirror_job(&src, &dst))
+    }
+
+    fn read(path: PathBuf) -> String {
+        fs::read_to_string(path).unwrap()
+    }
+
+    #[test]
+    fn a_populated_folder_survives_until_someone_agrees() {
+        let (root, job) = populated("mirror-populated");
+        let dst = root.join("dst");
+        let mut mgr = manager(&root);
+        mgr.mirrors.push(job);
+
+        // Scheduled runs change nothing at all, and wait instead of asking again every time.
+        mgr.tick();
+        mgr.tick();
+        assert_eq!(read(dst.join("report.txt")), "my own report");
+        assert_eq!(read(dst.join("album/photo.jpg")), "only copy");
+        assert!(!dst.join("sub").exists() && !dst.join(MARKER).exists());
+        let review = mgr.mirrors[0].review.clone().expect("a review");
+        assert_eq!((review.remove, review.replace), (1, 1));
+        assert_eq!(review.examples, ["album/photo.jpg", "report.txt"]);
+        assert!(mgr.mirrors[0].last_status.starts_with("Waiting"), "{}", mgr.mirrors[0].last_status);
+        assert_eq!(mgr.mirrors[0].last_run_epoch, None);
+
+        // Asking for a sync without agreeing is not agreeing.
+        let view = mgr.run_mirror("mirror-1", None).unwrap();
+        assert_eq!(view.mirrors[0].review.as_ref(), Some(&review));
+        assert!(dst.join("album/photo.jpg").exists());
+
+        let view = mgr.run_mirror("mirror-1", Some(&review)).unwrap();
+        assert_eq!(view.mirrors[0].review, None);
+        assert_eq!(read(dst.join("report.txt")), "from the source");
+        assert_eq!(read(dst.join("sub/new.txt")), "new");
+        assert!(!dst.join("album").exists());
+
+        // From here on the folder is the mirror's own.
+        fs::remove_file(root.join("src/sub/new.txt")).unwrap();
+        let view = mgr.run_mirror("mirror-1", None).unwrap();
+        assert_eq!((view.mirrors[0].files_deleted, &view.mirrors[0].review), (1, &None));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn agreeing_covers_only_what_was_shown() {
+        let (root, job) = populated("mirror-grown");
+        let Ok(Run::Review(shown)) = run(&job, None, &[]) else { panic!("no review") };
+        fs::write(root.join("dst/another.txt"), "added since").unwrap();
+
+        let Ok(Run::Review(now)) = run(&job, Some(&shown), &[]) else { panic!("went ahead") };
+        assert_eq!(now.remove, 2);
+        assert!(root.join("dst/another.txt").exists());
+        assert!(root.join("dst/album/photo.jpg").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_mirror_that_only_copies_also_asks_before_replacing_strange_files() {
+        let (root, mut job) = populated("mirror-copy-only");
+        job.delete_extra = false;
+        let Ok(Run::Review(review)) = run(&job, None, &[]) else { panic!("no review") };
+        assert_eq!((review.remove, review.replace), (0, 1));
+
+        // It has run before, so these are its own files from a version without the marker.
+        job.last_run_epoch = Some(1);
+        assert_eq!(run(&job, None, &[]), Ok(Run::Done { copied: 2, deleted: 0 }));
+        assert!(root.join("dst/album/photo.jpg").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn losing_most_of_the_source_does_not_empty_the_mirror() {
+        let root = tmp_dir("mirror-most");
+        let (src, dst) = (root.join("src"), root.join("dst"));
+        fs::create_dir_all(&src).unwrap();
+        for n in 0..30 {
+            fs::write(src.join(format!("{n}.txt")), "x").unwrap();
+        }
+        let job = mirror_job(&src, &dst);
+        assert_eq!(run(&job, None, &[]), Ok(Run::Done { copied: 30, deleted: 0 }));
+
+        for n in 0..10 {
+            fs::remove_file(src.join(format!("{n}.txt"))).unwrap();
+        }
+        assert_eq!(run(&job, None, &[]), Ok(Run::Done { copied: 0, deleted: 10 }), "a third is ordinary");
+        for n in 10..25 {
+            fs::remove_file(src.join(format!("{n}.txt"))).unwrap();
+        }
+        let Ok(Run::Review(review)) = run(&job, None, &[]) else { panic!("removed most of it") };
+        assert_eq!(review.remove, 15);
+        assert!(dst.join("24.txt").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_marker_belongs_to_one_job_and_one_folder() {
+        let (root, job) = populated("mirror-marker");
+        let Ok(Run::Review(review)) = run(&job, None, &[]) else { panic!("no review") };
+        run(&job, Some(&review), &[]).unwrap();
+
+        // Another job into the same folder would remove the first one's files.
+        let other = root.join("other");
+        fs::create_dir_all(&other).unwrap();
+        fs::write(other.join("b.txt"), "b").unwrap();
+        let second = MirrorJob { id: "mirror-2".into(), ..mirror_job(&other, &root.join("dst")) };
+        assert!(matches!(run(&second, None, &[]), Ok(Run::Review(_))));
+
+        // A mirror of the mirror gets a marker of its own.
+        let third = MirrorJob { id: "mirror-3".into(), ..mirror_job(&root.join("dst"), &root.join("far")) };
+        assert_eq!(run(&third, None, &[]), Ok(Run::Done { copied: 2, deleted: 0 }));
+        assert_eq!(owner(&root.join("far")).as_deref(), Some("mirror-3"));
+        assert_eq!(run(&third, None, &[]), Ok(Run::Done { copied: 0, deleted: 0 }));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_read_does_not_stop_the_mirror() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tmp_dir("mirror-lost-found");
+        let (src, dst) = (root.join("src"), root.join("dst"));
+        let locked = dst.join("lost+found");
+        fs::create_dir_all(&src).unwrap();
+        fs::create_dir_all(&locked).unwrap();
+        fs::write(src.join("a.txt"), "a").unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+        if fs::read_dir(&locked).is_err() {
+            assert_eq!(run(&mirror_job(&src, &dst), None, &[]), Ok(Run::Done { copied: 1, deleted: 0 }));
+            assert!(locked.exists());
+        }
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
+        let _ = fs::remove_dir_all(&root);
+    }
+}

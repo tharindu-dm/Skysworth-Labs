@@ -16,7 +16,9 @@ Jobs are saved in `storage.json` in the Skysworth Labs data folder. If that file
    - One-way incremental sync from a source directory to a target directory. Source and target must be full paths, and neither may lie inside the other.
    - A file is copied again when its size differs or its modification time differs by more than 2 seconds (exFAT/FAT32 granularity). Copies keep the source's modification time, go through a temporary file, and skip symlinks.
    - **Mount Safety Guard:** Paths under `/run/media/`, `/media/`, or `/mnt/` must be on a mounted drive, so an unplugged drive is never written to, or read as an empty source.
-   - **Delete extra files (`delete_extra`)** removes everything in the target that the source does not have, **including files that were there before the first run**. It is refused when the source is empty, or when the target is `/`, your home folder, or a folder containing it. `SkysworthLabs-Backups` and `StrikeLabs-Backups` folders are kept.
+   - **Your own files in the target are not touched without asking.** The first run into a folder that already has files stops before it changes anything if it would delete or replace some of them, and shows how many and which. It goes ahead once you agree. A mirrored folder is marked with `.skysworthlabs-mirror.json`; without that file, or with another job's, the next run asks again.
+   - A run that would remove more than half of the mirror (and more than 10 files) also asks first, because that usually means the source is damaged or the wrong drive is mounted.
+   - **Delete extra files (`delete_extra`)** removes everything in the target that the source does not have, including files you put there yourself after the first run. It is refused when the source is empty, or when the target is `/`, your home folder, or a folder containing it. `SkysworthLabs-Backups` and `StrikeLabs-Backups` folders are kept.
    - Supports manual **Sync Now** and background **Auto-sync** intervals in `skysworthlabsd`.
 4. **Scheduled Backup & Restore (`BackupJob`):**
    - Supports `Manual`, `Hourly`, `Daily`, and `Weekly` snapshot schedules.
