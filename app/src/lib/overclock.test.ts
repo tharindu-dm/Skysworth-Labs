@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { defaultTuning, offsetBounds, pcieLabel } from "./overclock";
+import { defaultTuning, offsetBounds, pcieLabel, powerBounds } from "./overclock";
 import type { GpuOverclock } from "./types";
 
 describe("overclock helpers", () => {
@@ -27,6 +27,13 @@ describe("overclock helpers", () => {
 
   it("clamps core offset bounds to safe limits", () => {
     expect(offsetBounds(gpu)).toEqual({ min: -250, max: 200 });
+  });
+
+  it("offers only power limits the root service accepts", () => {
+    expect(powerBounds(gpu)).toEqual({ min: 25, max: 75 });
+    expect(powerBounds({ ...gpu, power_min_w: 5, power_max_w: 20 })).toEqual({ min: 20, max: 20 });
+    expect(powerBounds({ ...gpu, power_min_w: 45, power_max_w: 45 })).toBeNull();
+    expect(powerBounds({ ...gpu, power_max_w: null })).toBeNull();
   });
 
   it("formats PCIe link and builds default tuning", () => {
