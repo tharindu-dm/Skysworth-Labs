@@ -387,6 +387,15 @@ export interface MirrorJob {
   last_status: string;
   files_copied: number;
   files_deleted: number;
+  /** Set while the job waits for the person to agree to this. */
+  review: MirrorReview | null;
+}
+
+/** What a mirror would do to files that are in its target now. */
+export interface MirrorReview {
+  remove: number;
+  replace: number;
+  examples: string[];
 }
 
 export type BackupSchedule = "manual" | "hourly" | "daily" | "weekly";
@@ -430,7 +439,7 @@ export type StorageCommand =
       interval_mins: number;
     }
   | { cmd: "remove_mirror_job"; id: string }
-  | { cmd: "run_mirror_job"; id: string }
+  | { cmd: "run_mirror_job"; id: string; accept?: MirrorReview | null }
   | { cmd: "add_backup_job"; name: string; source: string; target: string; schedule: BackupSchedule }
   | { cmd: "remove_backup_job"; id: string }
   | { cmd: "run_backup_job"; id: string }

@@ -3,6 +3,7 @@
   import Card from "../ui/Card.svelte";
   import Confirm from "../ui/Confirm.svelte";
   import { storage as ask } from "./daemon";
+  import { reviewAction, reviewRest } from "./storage";
   import { formatTemp } from "./temp";
   import { getTempUnit } from "./temp.svelte";
   import type { BackupSchedule, StorageCommand, StorageView } from "./types";
@@ -186,7 +187,7 @@
         <label>Source folder <input type="text" required bind:value={mirrorSource} /></label>
         <label>Target folder <input type="text" required placeholder="/run/media/.../Mirror" bind:value={mirrorTarget} /></label>
         <div class="checks">
-          <label class="check"><input type="checkbox" bind:checked={mirrorDelete} /> Delete files removed from source</label>
+          <label class="check"><input type="checkbox" bind:checked={mirrorDelete} /> Delete files in the target that the source does not have</label>
           <label class="check">
             <input type="checkbox" bind:checked={mirrorAuto} /> Auto-sync every
             <input class="mins" type="number" min="1" max="1440" bind:value={mirrorInterval} /> min
@@ -211,6 +212,20 @@
                   onyes={() => confirmed({ cmd: "remove_mirror_job", id: m.id })}>
                   Syncing stops. The files in both folders stay where they are.
                 </Confirm>
+              {/if}
+              {#if m.review}
+                {@const review = m.review}
+                <div class="review" role="status">
+                  <p>Nothing was changed. These files are in {m.target} now, and syncing would not keep them:</p>
+                  <ul>
+                    {#each review.examples as path}<li>{path}</li>{/each}
+                    {#if reviewRest(review) > 0}<li>and {reviewRest(review).toLocaleString("en")} more</li>{/if}
+                  </ul>
+                  <button class="danger" disabled={busy}
+                    onclick={() => run({ cmd: "run_mirror_job", id: m.id, accept: $state.snapshot(review) })}>
+                    {reviewAction(review)}
+                  </button>
+                </div>
               {/if}
               <span class="sub">{m.source} → {m.target}</span>
               <span class="sub">{m.last_status} · Last run: {formatEpoch(m.last_run_epoch)}</span>
@@ -315,6 +330,10 @@
   .snaps li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
   .sub, .dim { font-size: 12px; color: var(--dim); overflow-wrap: anywhere; }
   .warn { color: var(--warn); }
+  .review { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 10px 12px; border: 1px solid var(--warn); border-radius: var(--radius); font-size: 13px; overflow-wrap: anywhere; }
+  .review p, .review ul { margin: 0; }
+  .review ul { padding-left: 18px; color: var(--dim); }
+  .danger { border-color: var(--warn); color: var(--warn); }
   .banner { margin: 0 24px 12px; padding: 10px 14px; border: 1px solid var(--warn); border-radius: var(--radius); color: var(--warn); }
   .empty { padding: 32px; text-align: center; color: var(--dim); }
 </style>

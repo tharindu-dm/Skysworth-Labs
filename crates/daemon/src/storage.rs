@@ -1,10 +1,13 @@
 //! Device-agnostic external/internal drive management, folder mirroring, and scheduled backups.
+mod mirror;
+
 use crate::dbus::{read_udisks_health, udisks_eject, udisks_mount};
 use serde::{Deserialize, Serialize};
 use skysworthlabs_common::{
-    BackupJob, BackupSchedule, BackupSnapshot, MirrorJob, StorageDrive, StoragePartition, StorageView,
+    BackupJob, BackupSchedule, BackupSnapshot, MirrorJob, MirrorReview, StorageDrive, StoragePartition,
+    StorageView,
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::ffi::CString;
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader};
@@ -129,6 +132,7 @@ impl StorageManager {
             last_status: "Ready".into(),
             files_copied: 0,
             files_deleted: 0,
+            review: None,
         });
         self.save()?;
         Ok(self.read())
@@ -140,26 +144,15 @@ impl StorageManager {
         Ok(self.read())
     }
 
-    pub fn run_mirror(&mut self, id: &str) -> Result<StorageView, String> {
+    /// Runs one mirror now. `accept` is the review the person agreed to, if the job was waiting for that.
+    pub fn run_mirror(&mut self, id: &str, accept: Option<&MirrorReview>) -> Result<StorageView, String> {
         let mounts = self.read_mounts();
-        let idx = self.mirrors.iter().position(|m| m.id == id).ok_or("mirror job not found")?;
-        let job = self.mirrors[idx].clone();
-        match execute_mirror(&job, &mounts) {
-            Ok((copied, deleted)) => {
-                let m = &mut self.mirrors[idx];
-                m.last_run_epoch = Some(now_epoch());
-                m.files_copied = copied;
-                m.files_deleted = deleted;
-                m.last_status = format!("Synced ({copied} copied, {deleted} removed)");
-                self.save()?;
-                Ok(self.read())
-            }
-            Err(e) => {
-                self.mirrors[idx].last_status = e.clone();
-                let _ = self.save();
-                Err(e)
-            }
-        }
+        let job = self.mirrors.iter_mut().find(|m| m.id == id).ok_or("mirror job not found")?;
+        let ran = mirror::run(job, accept, &mounts);
+        let outcome = record_mirror(job, ran);
+        let saved = self.save();
+        outcome.and(saved)?;
+        Ok(self.read())
     }
 
     pub fn add_backup(
@@ -281,7 +274,8 @@ impl StorageManager {
         let mut changed = false;
 
         for m in &mut self.mirrors {
-            if !m.auto_sync {
+            // A job that waits for an answer is not planned again every time.
+            if !m.auto_sync || m.review.is_some() {
                 continue;
             }
             let due = match m.last_run_epoch {
@@ -291,21 +285,11 @@ impl StorageManager {
             if !due || ensure_target_mounted(Path::new(&m.target), &mounts).is_err() {
                 continue;
             }
-            match execute_mirror(m, &mounts) {
-                Ok((copied, deleted)) => {
-                    m.last_run_epoch = Some(now);
-                    m.files_copied = copied;
-                    m.files_deleted = deleted;
-                    m.last_status = format!("Synced ({copied} copied, {deleted} removed)");
-                    changed = true;
-                }
-                // Retried on the next tick, so only a new reason is saved.
-                Err(e) if m.last_status != e => {
-                    m.last_status = e;
-                    changed = true;
-                }
-                Err(_) => {}
-            }
+            // Retried on the next tick, so only a new reason is saved.
+            let before = m.clone();
+            let ran = mirror::run(m, None, &mounts);
+            let _ = record_mirror(m, ran);
+            changed |= *m != before;
         }
 
         for b in &mut self.backups {
@@ -648,109 +632,30 @@ fn next_id(prefix: &str, existing: &[&str]) -> String {
     format!("{prefix}-{base}")
 }
 
-fn execute_mirror(job: &MirrorJob, mounts: &[MountEntry]) -> Result<(u64, u64), String> {
-    let src = Path::new(&job.source);
-    let dst = Path::new(&job.target);
-    if !src.is_dir() {
-        return Err(format!("source folder is missing: {}", src.display()));
-    }
-    ensure_target_mounted(src, mounts).map_err(|_| "source drive is not mounted".to_string())?;
-    ensure_target_mounted(dst, mounts)?;
-    // Checked on every run: saved jobs and the folders behind their paths can change.
-    check_separate(src, dst)?;
-    if job.delete_extra {
-        check_prunable(dst)?;
-        let empty = |dir: &Path| fs::read_dir(dir).map(|mut entries| entries.next().is_none());
-        if empty(src).map_err(|e| format!("could not read source folder: {e}"))?
-            && !empty(dst).unwrap_or(true)
-        {
-            return Err("source folder is empty, so nothing was removed from the target".into());
+/// Notes on the job how its run went.
+fn record_mirror(job: &mut MirrorJob, ran: Result<mirror::Run, String>) -> Result<(), String> {
+    match ran {
+        Ok(mirror::Run::Done { copied, deleted }) => {
+            job.last_run_epoch = Some(now_epoch());
+            job.files_copied = copied;
+            job.files_deleted = deleted;
+            job.last_status = format!("Synced ({copied} copied, {deleted} removed)");
+            job.review = None;
+            Ok(())
+        }
+        Ok(mirror::Run::Review(review)) => {
+            job.last_status = format!(
+                "Waiting for you: syncing would remove {} and replace {} files that are in the target now",
+                review.remove, review.replace
+            );
+            job.review = Some(review);
+            Ok(())
+        }
+        Err(e) => {
+            job.last_status.clone_from(&e);
+            Err(e)
         }
     }
-    fs::create_dir_all(dst).map_err(|e| format!("could not create target folder: {e}"))?;
-
-    let mut seen = HashSet::new();
-    let mut copied = 0u64;
-    mirror_copy_dir(src, src, dst, &mut seen, &mut copied).map_err(|e| format!("mirror failed: {e}"))?;
-
-    let mut deleted = 0u64;
-    if job.delete_extra {
-        prune_extra(dst, dst, &seen, &mut deleted).map_err(|e| format!("mirror cleanup failed: {e}"))?;
-    }
-    Ok((copied, deleted))
-}
-
-fn mirror_copy_dir(
-    root: &Path,
-    dir: &Path,
-    dst_root: &Path,
-    seen: &mut HashSet<PathBuf>,
-    copied: &mut u64,
-) -> io::Result<()> {
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
-        let ftype = entry.file_type()?;
-        if ftype.is_symlink() {
-            continue;
-        }
-        let path = entry.path();
-        let rel = path.strip_prefix(root).unwrap_or(&path).to_path_buf();
-        let target = dst_root.join(&rel);
-        seen.insert(rel);
-
-        if ftype.is_dir() {
-            fs::create_dir_all(&target)?;
-            mirror_copy_dir(root, &path, dst_root, seen, copied)?;
-        } else if ftype.is_file() {
-            let s_meta = entry.metadata()?;
-            let needs_copy = match fs::metadata(&target) {
-                Ok(d_meta) if d_meta.len() == s_meta.len() => {
-                    let sm = s_meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok());
-                    let dm = d_meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok());
-                    match (sm, dm) {
-                        // 2-second mtime window for exFAT / FAT32 timestamp granularity.
-                        (Some(st), Some(dt)) => st.as_secs().abs_diff(dt.as_secs()) > 2,
-                        _ => true,
-                    }
-                }
-                _ => true,
-            };
-            if needs_copy {
-                copy_file_atomic(&path, &target)?;
-                *copied += 1;
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Removes what the source no longer has. Backup snapshots stay wherever they are, so a
-/// folder is only removed once nothing is left in it.
-fn prune_extra(root: &Path, dir: &Path, seen: &HashSet<PathBuf>, deleted: &mut u64) -> io::Result<()> {
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
-        let path = entry.path();
-        let rel = path.strip_prefix(root).unwrap_or(&path).to_path_buf();
-        let extra = !seen.contains(&rel);
-        let name = entry.file_name();
-        if extra && (name == SNAPSHOT_ROOT || name == EARLIER_SNAPSHOT_ROOT) {
-            continue;
-        }
-        if entry.file_type()?.is_dir() {
-            prune_extra(root, &path, seen, deleted)?;
-            if extra {
-                match fs::remove_dir(&path) {
-                    Ok(()) => *deleted += 1,
-                    Err(e) if e.kind() == io::ErrorKind::DirectoryNotEmpty => {}
-                    Err(e) => return Err(e),
-                }
-            }
-        } else if extra {
-            fs::remove_file(&path)?;
-            *deleted += 1;
-        }
-    }
-    Ok(())
 }
 
 fn execute_backup(job: &BackupJob, mounts: &[MountEntry]) -> Result<BackupSnapshot, String> {
@@ -1044,10 +949,15 @@ fn save_config(path: &Path, mirrors: &[MirrorJob], backups: &[BackupJob]) -> io:
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let tmp = path.with_extension("tmp");
     let data = SavedConfig { schema: SCHEMA, mirrors: mirrors.to_vec(), backups: backups.to_vec() };
+    write_whole(path, &serde_json::to_vec_pretty(&data)?)
+}
+
+/// Writes a file so that it is either the old one or the new one, never a part.
+fn write_whole(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let tmp = path.with_extension("tmp");
     let mut file = File::create(&tmp)?;
-    io::Write::write_all(&mut file, &serde_json::to_vec_pretty(&data)?)?;
+    io::Write::write_all(&mut file, bytes)?;
     file.sync_all()?;
     fs::rename(tmp, path)
 }
@@ -1056,7 +966,7 @@ fn save_config(path: &Path, mirrors: &[MirrorJob], backups: &[BackupJob]) -> io:
 mod tests {
     use super::*;
 
-    fn tmp_dir(tag: &str) -> PathBuf {
+    pub(super) fn tmp_dir(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("sl-storage-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
@@ -1094,17 +1004,17 @@ mod tests {
             .unwrap();
         let id = view.mirrors[0].id.clone();
 
-        let after_first = mgr.run_mirror(&id).unwrap();
+        let after_first = mgr.run_mirror(&id, None).unwrap();
         assert_eq!(after_first.mirrors[0].files_copied, 2);
         assert_eq!(fs::read_to_string(dst.join("sub/b.txt")).unwrap(), "world");
 
         // Second run with no changes copies 0 files.
-        let after_second = mgr.run_mirror(&id).unwrap();
+        let after_second = mgr.run_mirror(&id, None).unwrap();
         assert_eq!(after_second.mirrors[0].files_copied, 0);
 
         // Remove source file and verify delete_extra prunes it on mirror.
         fs::remove_file(src.join("a.txt")).unwrap();
-        let after_prune = mgr.run_mirror(&id).unwrap();
+        let after_prune = mgr.run_mirror(&id, None).unwrap();
         assert_eq!(after_prune.mirrors[0].files_deleted, 1);
         assert!(!dst.join("a.txt").exists());
         let _ = fs::remove_dir_all(&root);
@@ -1139,7 +1049,7 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
-    fn manager(root: &Path) -> StorageManager {
+    pub(super) fn manager(root: &Path) -> StorageManager {
         StorageManager::new(root.join("sys"), root.join("proc"), root.join("storage.json"))
     }
 
@@ -1151,7 +1061,7 @@ mod tests {
         mgr.add_mirror("m".into(), text(src), text(dst), true, false, 15)
     }
 
-    fn mirror_job(src: &Path, dst: &Path) -> MirrorJob {
+    pub(super) fn mirror_job(src: &Path, dst: &Path) -> MirrorJob {
         MirrorJob {
             id: "mirror-1".into(),
             name: "m".into(),
@@ -1164,6 +1074,7 @@ mod tests {
             last_status: "Ready".into(),
             files_copied: 0,
             files_deleted: 0,
+            review: None,
         }
     }
 
@@ -1211,7 +1122,7 @@ mod tests {
         fs::write(src.join("plan.txt"), "plan").unwrap();
         fs::write(dst.join("keep.txt"), "keep").unwrap();
 
-        assert!(execute_mirror(&mirror_job(&src, &dst), &[]).is_err());
+        assert!(mirror::run(&mirror_job(&src, &dst), None, &[]).is_err());
         assert!(dst.join("keep.txt").exists());
         assert!(src.join("plan.txt").exists());
         let _ = fs::remove_dir_all(&root);
@@ -1225,7 +1136,7 @@ mod tests {
         fs::create_dir_all(&dst).unwrap();
         fs::write(dst.join("only-copy.txt"), "data").unwrap();
 
-        assert!(execute_mirror(&mirror_job(&src, &dst), &[]).is_err());
+        assert!(mirror::run(&mirror_job(&src, &dst), None, &[]).is_err());
         assert!(dst.join("only-copy.txt").exists());
         let _ = fs::remove_dir_all(&root);
     }
@@ -1252,7 +1163,7 @@ mod tests {
         fs::create_dir_all(dst.join(SNAPSHOT_ROOT).join("backup-1")).unwrap();
         fs::write(dst.join(SNAPSHOT_ROOT).join("backup-1/saved"), "saved").unwrap();
 
-        execute_mirror(&mirror_job(&src, &dst), &[]).unwrap();
+        mirror::run(&mirror_job(&src, &dst), None, &[]).unwrap();
         assert!(dst.join(SNAPSHOT_ROOT).join("backup-1/saved").exists());
         let _ = fs::remove_dir_all(&root);
     }
@@ -1267,7 +1178,7 @@ mod tests {
         fs::create_dir_all(saved.parent().unwrap()).unwrap();
         fs::write(&saved, "saved").unwrap();
 
-        execute_mirror(&mirror_job(&src, &dst), &[]).unwrap();
+        mirror::run(&mirror_job(&src, &dst), None, &[]).unwrap();
         assert!(saved.exists());
         let _ = fs::remove_dir_all(&root);
     }
@@ -1304,7 +1215,8 @@ mod tests {
         fs::write(&saved, "saved").unwrap();
         fs::write(dst.join("pc/stale.txt"), "stale").unwrap();
 
-        execute_mirror(&mirror_job(&src, &dst), &[]).unwrap();
+        let agreed = MirrorReview { remove: 1, ..MirrorReview::default() };
+        mirror::run(&mirror_job(&src, &dst), Some(&agreed), &[]).unwrap();
         assert!(saved.exists());
         assert!(!dst.join("pc/stale.txt").exists());
         let _ = fs::remove_dir_all(&root);
@@ -1319,8 +1231,8 @@ mod tests {
         let old = age(&src.join("photo.jpg"));
         let job = mirror_job(&src, &dst);
 
-        assert_eq!(execute_mirror(&job, &[]).unwrap(), (1, 0));
-        assert_eq!(execute_mirror(&job, &[]).unwrap(), (0, 0));
+        assert_eq!(mirror::run(&job, None, &[]), Ok(mirror::Run::Done { copied: 1, deleted: 0 }));
+        assert_eq!(mirror::run(&job, None, &[]), Ok(mirror::Run::Done { copied: 0, deleted: 0 }));
         let copied = fs::metadata(dst.join("photo.jpg")).unwrap().modified().unwrap();
         assert_eq!(secs(copied), secs(old));
         let _ = fs::remove_dir_all(&root);
@@ -1493,6 +1405,19 @@ mod tests {
                 && fs::read_to_string(e.path()).unwrap() == "{ half a fi"
         });
         assert!(kept);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn jobs_saved_by_an_earlier_version_still_load() {
+        let root = tmp_dir("earlier-config");
+        let saved = r#"{"schema":1,"mirrors":[{"id":"mirror-1","name":"m","source":"/a","target":"/b",
+            "delete_extra":true,"auto_sync":false,"interval_mins":15,"last_run_epoch":7,"last_status":"Ready",
+            "files_copied":1,"files_deleted":0}],"backups":[]}"#;
+        fs::write(root.join("storage.json"), saved).unwrap();
+        let mgr = manager(&root);
+        assert_eq!(mgr.mirrors.len(), 1);
+        assert_eq!(mgr.mirrors[0].review, None);
         let _ = fs::remove_dir_all(&root);
     }
 

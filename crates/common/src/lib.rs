@@ -130,6 +130,9 @@ pub enum Command {
     },
     RunMirrorJob {
         id: String,
+        /// The job's review, sent back once the person has agreed to it.
+        #[serde(default)]
+        accept: Option<MirrorReview>,
     },
     AddBackupJob {
         name: String,
@@ -449,6 +452,18 @@ pub struct MirrorJob {
     pub last_status: String,
     pub files_copied: u64,
     pub files_deleted: u64,
+    /// Set while the job waits for the person to agree to this.
+    #[serde(default)]
+    pub review: Option<MirrorReview>,
+}
+
+/// What a mirror would do to files that are in its target now. Nothing is changed before it is accepted.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MirrorReview {
+    pub remove: u64,
+    pub replace: u64,
+    /// A few of the files, relative to the target.
+    pub examples: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
