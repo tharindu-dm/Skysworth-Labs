@@ -977,7 +977,9 @@ fn save_config(path: &Path, mirrors: &[MirrorJob], backups: &[BackupJob]) -> io:
 /// Writes a file so that it is either the old one or the new one, never a part.
 fn write_whole(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let tmp = path.with_extension("tmp");
-    let mut file = File::create(&tmp)?;
+    // Made anew, so a link left under that name is not written through.
+    let _ = fs::remove_file(&tmp);
+    let mut file = File::create_new(&tmp)?;
     io::Write::write_all(&mut file, bytes)?;
     file.sync_all()?;
     fs::rename(tmp, path)

@@ -510,6 +510,22 @@ mod tests {
     }
 
     #[test]
+    fn marking_a_folder_does_not_write_through_a_link() {
+        let root = tmp_dir("mirror-tmp-link");
+        let (src, dst) = (root.join("src"), root.join("dst"));
+        fs::create_dir_all(&src).unwrap();
+        fs::create_dir_all(&dst).unwrap();
+        fs::write(src.join("a.txt"), "a").unwrap();
+        fs::write(root.join("mine"), "outside the target").unwrap();
+        std::os::unix::fs::symlink(root.join("mine"), dst.join(".skysworthlabs-mirror.tmp")).unwrap();
+        let job = MirrorJob { delete_extra: false, ..mirror_job(&src, &dst) };
+        run(&job, None, &[]).unwrap();
+        assert_eq!(read(root.join("mine")), "outside the target");
+        assert_eq!(owners(&dst), Some(vec!["mirror-1".to_string()]));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn a_folder_that_cannot_be_read_does_not_stop_the_mirror() {
         use std::os::unix::fs::PermissionsExt;
         let root = tmp_dir("mirror-lost-found");
