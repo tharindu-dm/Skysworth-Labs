@@ -3,7 +3,7 @@
   import Card from "../ui/Card.svelte";
   import Confirm from "../ui/Confirm.svelte";
   import { storage as ask } from "./daemon";
-  import { reviewAction, reviewRest } from "./storage";
+  import { explain, reviewAction, reviewRest } from "./storage";
   import { formatTemp } from "./temp";
   import { getTempUnit } from "./temp.svelte";
   import type { BackupSchedule, StorageCommand, StorageView } from "./types";
@@ -37,7 +37,7 @@
       now = await ask(cmd);
       error = null;
     } catch (e) {
-      error = String(e);
+      error = explain(String(e));
     } finally {
       busy = false;
     }
@@ -88,7 +88,7 @@
   }
 
   const restore = (job_id: string, snapshot_id: string, overwrite: boolean): StorageCommand => ({
-    cmd: "restore_backup",
+    cmd: "restore_snapshot",
     job_id,
     snapshot_id,
     destination: null,

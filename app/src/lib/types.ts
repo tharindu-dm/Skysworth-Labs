@@ -445,7 +445,7 @@ export type StorageCommand =
   | { cmd: "add_backup_job"; name: string; source: string; target: string; schedule: BackupSchedule }
   | { cmd: "remove_backup_job"; id: string }
   | { cmd: "run_backup_job"; id: string }
-  | { cmd: "restore_backup"; job_id: string; snapshot_id: string; destination: string | null; overwrite: boolean };
+  | { cmd: "restore_snapshot"; job_id: string; snapshot_id: string; destination: string | null; overwrite: boolean };
 
 export type Preview =
   | { cmd: "preview_keyboard_lighting"; lighting: KeyboardLighting }
