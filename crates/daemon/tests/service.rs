@@ -200,6 +200,9 @@ fn a_damaged_keyboard_file_is_ignored_not_fatal() {
     let (service, _) = with_keyboard(dir.clone());
     let s = state(service.handle(Command::State));
     assert_eq!(s.keyboard.unwrap().lighting, KeyboardLighting::Default);
+    let mut files = std::fs::read_dir(dir.join("skysworthlabs")).unwrap().flatten();
+    let kept = files.find(|f| f.file_name().to_string_lossy().starts_with("keyboard.json.bad-"));
+    assert_eq!(std::fs::read_to_string(kept.unwrap().path()).unwrap(), "{nonsense");
     std::fs::remove_dir_all(dir).unwrap();
 }
 

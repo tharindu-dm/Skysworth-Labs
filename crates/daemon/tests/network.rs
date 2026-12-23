@@ -124,6 +124,33 @@ fn choices_are_sent_and_kept() {
 }
 
 #[test]
+fn damaged_choices_are_set_aside_and_said_to_be_lost() {
+    let machine = Machine::new();
+    let socket = machine.serve();
+    let first = machine.service(socket.clone());
+    view(&first, Command::SetCenter { enabled: true });
+    view(&first, set("zen", Link::Auto, true));
+    let folder = machine.dir.join("skysworthlabs");
+    let half = fs::read_to_string(folder.join("network.json")).unwrap()[..30].to_string();
+    fs::write(folder.join("network.json"), &half).unwrap();
+
+    let second = machine.service(socket);
+    let lost = view(&second, Command::Network).state.unwrap().error.unwrap();
+    assert!(lost.contains("could not be read") && lost.contains("network.json.bad-"), "{lost}");
+    // The page shows it as off, so it must not go on running unseen.
+    second.reapply_network().unwrap();
+    assert!(!machine.sent().last().unwrap().enabled);
+
+    // Choosing again does not replace the damaged file.
+    let now = view(&second, set("zen", Link::Wifi, false));
+    assert_eq!(now.state.unwrap().error, None);
+    let kept = fs::read_dir(&folder).unwrap().flatten().map(|e| e.path());
+    let kept = kept.filter(|p| p.to_string_lossy().contains("network.json.bad-")).collect::<Vec<_>>();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(fs::read_to_string(&kept[0]).unwrap(), half);
+}
+
+#[test]
 fn a_rule_that_says_nothing_is_dropped() {
     let machine = Machine::new();
     let service = machine.service(machine.serve());

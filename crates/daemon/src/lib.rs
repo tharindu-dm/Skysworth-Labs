@@ -10,6 +10,7 @@ pub mod nvml;
 pub mod overclock;
 pub mod performance;
 pub mod root_client;
+mod saved;
 pub mod settings;
 pub mod storage;
 pub mod system;

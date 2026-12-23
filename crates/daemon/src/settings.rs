@@ -1,5 +1,5 @@
 //! Unprivileged system settings: battery health, firmware updates, sched-ext, and preferences.
-use crate::{dbus, root_client};
+use crate::{dbus, root_client, saved};
 use serde::{Deserialize, Serialize};
 use skysworthlabs_common::{BatteryHealth, FirmwareUpdate, SettingsView};
 use std::fs;
@@ -19,23 +19,14 @@ pub struct SettingsManager {
 
 impl SettingsManager {
     pub fn new(sys: PathBuf, file: PathBuf, root: Option<PathBuf>) -> Self {
-        let notifications = fs::read_to_string(&file)
-            .ok()
-            .and_then(|t| serde_json::from_str::<StoredSettings>(&t).ok())
-            .map(|s| s.notifications)
-            .unwrap_or(true);
+        let saved = saved::load(&file, |_: &StoredSettings| true).ok().flatten();
+        let notifications = saved.is_none_or(|s| s.notifications);
         Self { sys, file, root, notifications }
     }
 
     pub fn set_notifications(&mut self, enabled: bool) -> Result<SettingsView, String> {
-        if let Some(parent) = self.file.parent() {
-            fs::create_dir_all(parent).map_err(|e| format!("could not create settings dir: {e}"))?;
-        }
-        let json = serde_json::to_string_pretty(&StoredSettings { notifications: enabled })
-            .map_err(|e| format!("could not encode settings: {e}"))?;
-        let tmp = self.file.with_extension("tmp");
-        fs::write(&tmp, json).map_err(|e| format!("could not save settings: {e}"))?;
-        fs::rename(&tmp, &self.file).map_err(|e| format!("could not save settings: {e}"))?;
+        saved::save(&self.file, &StoredSettings { notifications: enabled })
+            .map_err(|e| format!("could not save settings: {e}"))?;
         self.notifications = enabled;
         Ok(self.read())
     }
