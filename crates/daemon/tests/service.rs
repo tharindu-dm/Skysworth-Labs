@@ -6,6 +6,7 @@ use skysworthlabs_hidpp::fake::{FakeDevice, KeyboardLog};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 fn temp_dir() -> PathBuf {
     static NEXT: AtomicU32 = AtomicU32::new(0);
@@ -174,6 +175,37 @@ fn applies_and_remembers_keyboard_lighting() {
     assert!(second.devices().reapply_keyboard().unwrap());
     assert_eq!(log.lock().unwrap().commits, 1);
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Right after it is plugged in, the system may not let this user open it yet.
+#[test]
+fn a_keyboard_that_is_not_ready_yet_is_tried_again() {
+    let dir = temp_dir();
+    let (first, _) = with_keyboard(dir.clone());
+    let lighting = KeyboardLighting::Effect { effect: RED };
+    state(first.handle(Command::SetKeyboardLighting { lighting }));
+
+    let log: Arc<Mutex<KeyboardLog>> = Arc::default();
+    let (shared, tries) = (Arc::clone(&log), Arc::new(AtomicU32::new(0)));
+    let counted = Arc::clone(&tries);
+    let keyboard = move || match counted.fetch_add(1, Ordering::Relaxed) {
+        0 => Ok(None),
+        1 => Err(std::io::ErrorKind::PermissionDenied.into()),
+        _ => Ok(Some(FakeDevice::keyboard_logging_to(Arc::clone(&shared)))),
+    };
+    let hub = Hub::new(Setup { keyboard: Box::new(keyboard), ..common::setup(&dir) });
+    hub.reapply_keyboard(&[Duration::from_millis(1); 5]);
+    assert_eq!(tries.load(Ordering::Relaxed), 3, "it stops once it worked");
+    assert_eq!(log.lock().unwrap().effects.len(), 1);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn without_saved_lighting_nothing_waits_for_a_keyboard() {
+    let hub = Hub::new(common::setup(&temp_dir()));
+    let start = std::time::Instant::now();
+    hub.reapply_keyboard(&[Duration::from_secs(60)]);
+    assert!(start.elapsed() < Duration::from_secs(30));
 }
 
 #[test]

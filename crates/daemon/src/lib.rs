@@ -102,9 +102,13 @@ impl<T: Transport> Service<T> {
         })
     }
 
-    /// Puts the remembered lighting back. False if there is nothing to do.
+    pub fn has_saved_lighting(&self) -> bool {
+        self.lighting != KeyboardLighting::Default
+    }
+
+    /// Puts the remembered lighting back. False if there is none, or no keyboard.
     pub fn reapply_keyboard(&mut self) -> Result<bool, Box<dyn std::error::Error>> {
-        if self.lighting == KeyboardLighting::Default {
+        if !self.has_saved_lighting() {
             return Ok(false);
         }
         let Some(mut device) = self.keyboard_device()? else {
