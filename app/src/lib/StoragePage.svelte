@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import Card from "../ui/Card.svelte";
+  import Confirm from "../ui/Confirm.svelte";
   import { storage as ask } from "./daemon";
   import { formatTemp } from "./temp";
   import { getTempUnit } from "./temp.svelte";
@@ -10,6 +11,8 @@
   let now = $state<StorageView | null>(null);
   let error = $state<string | null>(null);
   let busy = $state(false);
+  /** The question on screen, as `<action>:<id>`. */
+  let asking = $state<string | null>(null);
   const unit = $derived(getTempUnit());
 
   // Mirror form
@@ -81,6 +84,20 @@
       schedule: backupSchedule,
     });
     if (!error) backupName = "";
+  }
+
+  const restore = (job_id: string, snapshot_id: string, overwrite: boolean): StorageCommand => ({
+    cmd: "restore_backup",
+    job_id,
+    snapshot_id,
+    destination: null,
+    overwrite,
+  });
+
+  /** Runs what a question was about, and closes the question. */
+  async function confirmed(cmd: StorageCommand) {
+    await run(cmd);
+    asking = null;
   }
 
   onMount(() => {
@@ -186,9 +203,15 @@
                 <strong>{m.name}</strong>
                 <div class="job-actions">
                   <button disabled={busy} onclick={() => run({ cmd: "run_mirror_job", id: m.id })}>Sync Now</button>
-                  <button disabled={busy} onclick={() => run({ cmd: "remove_mirror_job", id: m.id })}>Remove</button>
+                  <button disabled={busy} onclick={() => (asking = `remove:${m.id}`)}>Remove</button>
                 </div>
               </div>
+              {#if asking === `remove:${m.id}`}
+                <Confirm action="Remove mirror" {busy} onno={() => (asking = null)}
+                  onyes={() => confirmed({ cmd: "remove_mirror_job", id: m.id })}>
+                  Syncing stops. The files in both folders stay where they are.
+                </Confirm>
+              {/if}
               <span class="sub">{m.source} → {m.target}</span>
               <span class="sub">{m.last_status} · Last run: {formatEpoch(m.last_run_epoch)}</span>
             </li>
@@ -224,9 +247,16 @@
                 <strong>{b.name} ({b.schedule})</strong>
                 <div class="job-actions">
                   <button disabled={busy} onclick={() => run({ cmd: "run_backup_job", id: b.id })}>Back Up Now</button>
-                  <button disabled={busy} onclick={() => run({ cmd: "remove_backup_job", id: b.id })}>Remove</button>
+                  <button disabled={busy} onclick={() => (asking = `remove:${b.id}`)}>Remove</button>
                 </div>
               </div>
+              {#if asking === `remove:${b.id}`}
+                <Confirm action="Remove backup job" {busy} onno={() => (asking = null)}
+                  onyes={() => confirmed({ cmd: "remove_backup_job", id: b.id })}>
+                  Its {b.snapshots.length} snapshots stay in {b.target}, but this page will no longer list or
+                  restore them.
+                </Confirm>
+              {/if}
               <span class="sub">{b.source} → {b.target}</span>
               <span class="sub">{b.last_status} · Last run: {formatEpoch(b.last_run_epoch)}</span>
               {#if b.snapshots.length > 0}
@@ -234,19 +264,18 @@
                   {#each b.snapshots.slice(0, 5) as s (s.id)}
                     <li>
                       <span class="sub">{formatEpoch(s.created_epoch)} · {s.file_count} files ({formatBytes(s.total_bytes)})</span>
-                      <button
-                        disabled={busy}
-                        onclick={() =>
-                          run({
-                            cmd: "restore_backup",
-                            job_id: b.id,
-                            snapshot_id: s.id,
-                            destination: null,
-                            overwrite: true,
-                          })}
-                      >
-                        Restore
-                      </button>
+                      <span class="job-actions">
+                        <button disabled={busy} title="Puts the files in a new folder beside {b.source}"
+                          onclick={() => run(restore(b.id, s.id, false))}>Restore to new folder</button>
+                        <button disabled={busy} onclick={() => (asking = `restore:${s.id}`)}>Restore in place</button>
+                      </span>
+                      {#if asking === `restore:${s.id}`}
+                        <Confirm action="Replace current files" {busy} onno={() => (asking = null)}
+                          onyes={() => confirmed(restore(b.id, s.id, true))}>
+                          Files in {b.source} go back to how they were on {formatEpoch(s.created_epoch)}. The current
+                          version of each replaced file is kept in a new folder beside it. Files added since then stay.
+                        </Confirm>
+                      {/if}
                     </li>
                   {/each}
                 </ul>
