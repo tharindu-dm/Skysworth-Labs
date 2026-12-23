@@ -853,6 +853,21 @@ fn new_folder_near(path: &Path, suffix: &str) -> io::Result<PathBuf> {
     new_folder(path, suffix.as_ref())
 }
 
+/// Whether `name` is one that `new_folder_near` gives to a folder for a restore.
+fn is_from_restore(name: &OsStr) -> bool {
+    let name = name.to_string_lossy();
+    ["restored-", "replaced-"].iter().any(|kind| {
+        name.rsplit_once(kind).is_some_and(|(before, time)| {
+            // Seconds since 1970, and a number if that was taken. A date someone typed is shorter.
+            let mut parts = time.split('-');
+            let digits = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+            (before.is_empty() || before.ends_with('-'))
+                && parts.next().is_some_and(|epoch| epoch.len() >= 10 && digits(epoch))
+                && parts.all(digits)
+        })
+    })
+}
+
 /// Whether what lies beside `path` is on the same drive. A folder that is gone was no drive's root.
 fn has_place_beside(path: &Path) -> bool {
     let drive = |path: &Path| fs::metadata(path).map(|m| m.dev()).ok();
@@ -1346,6 +1361,32 @@ mod tests {
         assert_eq!(fs::read_to_string(kept[0].join("sub/notes.txt")).unwrap(), "new");
         assert!(!kept[0].join("same.txt").exists(), "an unchanged file is not a replaced one");
         assert!(view.backups[0].last_status.contains(&text(&kept[0])), "{}", view.backups[0].last_status);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_mirror_leaves_the_files_that_a_restore_kept() {
+        let root = tmp_dir("kept-in-mirror");
+        let (src, dst, drive) = (root.join("src"), root.join("dst"), root.join("drive"));
+        fs::create_dir_all(src.join("docs")).unwrap();
+        fs::create_dir_all(&drive).unwrap();
+        fs::write(src.join("docs/notes.txt"), "old").unwrap();
+        let mirror = mirror_job(&src, &dst);
+        mirror::run(&mirror, None, &[]).unwrap();
+
+        // The person backs up a folder in the mirror, edits it, and restores it.
+        let mut mgr = manager(&root);
+        let docs = dst.join("docs");
+        let view = mgr.add_backup("n".into(), text(&docs), text(&drive), BackupSchedule::Manual).unwrap();
+        let job = view.backups[0].id.clone();
+        let snap = mgr.run_backup(&job).unwrap().backups[0].snapshots[0].id.clone();
+        fs::write(docs.join("notes.txt"), "edited").unwrap();
+        mgr.restore_backup(&job, &snap, None, true).unwrap();
+
+        let kept = beside_docs(&dst, "replaced");
+        assert_eq!(kept.len(), 1);
+        assert_eq!(mirror::run(&mirror, None, &[]), Ok(mirror::Run::Done { copied: 0, deleted: 0 }));
+        assert_eq!(fs::read_to_string(kept[0].join("notes.txt")).unwrap(), "edited");
         let _ = fs::remove_dir_all(&root);
     }
 
