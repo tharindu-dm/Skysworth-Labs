@@ -496,6 +496,7 @@ fn statvfs_usage(mount_point: &str) -> (u64, u64) {
     (total, total.saturating_sub(avail))
 }
 
+/// The mounted drives, and what else is mounted where drives and network folders usually are.
 fn parse_proc_mounts(text: &str) -> Vec<MountEntry> {
     text.lines()
         .filter_map(|line| {
@@ -503,11 +504,11 @@ fn parse_proc_mounts(text: &str) -> Vec<MountEntry> {
             let dev = parts.next()?.to_string();
             let mount_point = decode_mount_escapes(parts.next()?);
             let fs_type = parts.next()?.to_string();
-            if dev.starts_with("/dev/") {
-                Some(MountEntry { dev, mount_point, fs_type })
-            } else {
-                None
-            }
+            // `autofs` only waits for something to be mounted, and `tmpfs` is memory.
+            let shared =
+                ["/run/media", "/media", "/mnt"].iter().any(|dir| Path::new(&mount_point).starts_with(dir))
+                    && !matches!(fs_type.as_str(), "autofs" | "tmpfs");
+            (dev.starts_with("/dev/") || shared).then_some(MountEntry { dev, mount_point, fs_type })
         })
         .collect()
 }
@@ -542,7 +543,7 @@ fn ensure_target_mounted(target: &Path, mounts: &[MountEntry]) -> Result<(), Str
     }
     let mounted = mounts.iter().any(|m| {
         let mp = Path::new(&m.mount_point);
-        mp != Path::new("/") && target.starts_with(mp)
+        m.dev.starts_with("/dev/") && mp != Path::new("/") && target.starts_with(mp)
     });
     if mounted {
         Ok(())
@@ -551,10 +552,19 @@ fn ensure_target_mounted(target: &Path, mounts: &[MountEntry]) -> Result<(), Str
     }
 }
 
+/// The same for a folder that is only read. That can also be one on the network.
+fn ensure_source_mounted(source: &Path, mounts: &[MountEntry]) -> Result<(), String> {
+    let shared = |m: &MountEntry| !m.dev.starts_with("/dev/") && source.starts_with(&m.mount_point);
+    if mounts.iter().any(shared) {
+        return Ok(());
+    }
+    ensure_target_mounted(source, mounts).map_err(|_| "source drive is not mounted".into())
+}
+
 /// Refuses a job while a drive it needs is not plugged in. That is no failure of the job, and the
 /// folder left in the source's place would look like a source that lost its files.
 fn check_drives(source: &str, target: &str, mounts: &[MountEntry]) -> Result<(), String> {
-    ensure_target_mounted(Path::new(source), mounts).map_err(|_| "source drive is not mounted")?;
+    ensure_source_mounted(Path::new(source), mounts)?;
     ensure_target_mounted(Path::new(target), mounts)
 }
 
@@ -1146,6 +1156,21 @@ mod tests {
         assert_eq!(mounts[0].mount_point, "/run/media/user/External Drive");
         assert!(ensure_target_mounted(Path::new("/run/media/user/External Drive/Mirror"), &mounts).is_ok());
         assert!(ensure_target_mounted(Path::new("/run/media/user/OtherDrive/Mirror"), &mounts).is_err());
+    }
+
+    #[test]
+    fn a_folder_on_the_network_can_be_read_from() {
+        let mounts = parse_proc_mounts(
+            "overlay / overlay rw 0 0\ntmpfs /run tmpfs rw 0 0\ntmpfs /mnt/ram tmpfs rw 0 0\n\
+             systemd-1 /mnt/auto autofs rw 0 0\nnas:/share /mnt/nas nfs4 rw 0 0\n",
+        );
+        let job = |src: &str, dst: &str| check_drives(src, dst, &mounts);
+        assert_eq!(job("/mnt/nas/docs", "/home/me/copy"), Ok(()));
+        // Not there yet, or not what the folder is for.
+        for src in ["/mnt/auto/docs", "/mnt/ram/docs", "/mnt/other/docs", "/run/media/me/drive"] {
+            assert!(job(src, "/home/me/copy").is_err(), "{src}");
+        }
+        assert!(job("/home/me/docs", "/mnt/nas/copy").is_err(), "writing there was never tried");
     }
 
     #[test]
