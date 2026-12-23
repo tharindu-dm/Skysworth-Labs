@@ -80,7 +80,7 @@ pub(super) fn run(
 
     // Only now: until a first run is complete, there are files the person was asked about.
     let mut jobs = owners.clone().unwrap_or_default();
-    if job.delete_extra {
+    if job.delete_extra && unread.is_empty() {
         // What others put there is gone, or is in this source as well.
         jobs.retain(|id| *id == job.id);
     }
@@ -256,7 +256,7 @@ impl Plan {
         unread.extend(self.unread.iter().cloned());
         // Copying takes time, and the drive may have been unplugged since the plan was made.
         self.check_source(src)?;
-        let deleted = self.remove(dst).map_err(|e| format!("mirror cleanup failed: {e}"))?;
+        let deleted = self.remove(dst, &unread).map_err(|e| format!("mirror cleanup failed: {e}"))?;
         Ok((copied, deleted, unread))
     }
 
@@ -276,16 +276,18 @@ impl Plan {
         Ok((copied, unread))
     }
 
-    fn remove(&self, dst: &Path) -> io::Result<u64> {
+    /// Leaves alone what lies below a path in `unread`: the source did not replace it yet.
+    fn remove(&self, dst: &Path, unread: &[PathBuf]) -> io::Result<u64> {
+        let known = |rel: &&PathBuf| !unread.iter().any(|unread| rel.starts_with(unread));
         let mut deleted = 0;
-        for rel in &self.extra {
+        for rel in self.extra.iter().filter(known) {
             match fs::remove_file(dst.join(rel)) {
                 Ok(()) => deleted += 1,
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {}
                 Err(e) => return Err(e),
             }
         }
-        for rel in &self.extra_folders {
+        for rel in self.extra_folders.iter().filter(known) {
             match fs::remove_dir(dst.join(rel)) {
                 Ok(()) => deleted += 1,
                 Err(e) if matches!(e.kind(), io::ErrorKind::DirectoryNotEmpty | io::ErrorKind::NotFound) => {}
@@ -485,6 +487,56 @@ mod tests {
         // A third one that also deletes would take their files, however few they are.
         let third = MirrorJob { id: "mirror-3".into(), delete_extra: true, ..first.clone() };
         assert!(matches!(run(&third, None, &[]), Ok(Run::Review(_))));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_run_that_could_not_read_everything_does_not_take_over_a_shared_folder() {
+        use std::os::unix::fs::PermissionsExt;
+        let (root, first, second) = sharing("mirror-partial");
+        let (theirs, mine) = (root.join("src1/sub"), root.join("src2/sub"));
+        for dir in [&theirs, &mine] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        fs::write(theirs.join("own.txt"), "of the first job").unwrap();
+        run(&first, None, &[]).unwrap();
+        fs::rename(root.join("dst/1.txt"), root.join("src2/1.txt")).unwrap();
+
+        // Nothing to ask about, because nobody knows yet what `sub` holds in this source.
+        let second = MirrorJob { delete_extra: true, ..second };
+        fs::set_permissions(&mine, fs::Permissions::from_mode(0o000)).unwrap();
+        let unreadable = fs::read_dir(&mine).is_err();
+        let ran = run(&second, None, &[]);
+        fs::set_permissions(&mine, fs::Permissions::from_mode(0o700)).unwrap();
+        // Root reads everything.
+        if unreadable {
+            assert!(matches!(ran, Ok(Run::Done { deleted: 0, .. })), "{ran:?}");
+            assert!(matches!(run(&second, None, &[]), Ok(Run::Review(_))), "it took the folder over");
+            assert_eq!(read(root.join("dst/sub/own.txt")), "of the first job");
+        }
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_folder_whose_replacement_cannot_be_read_stays() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tmp_dir("mirror-unread-file");
+        let (src, dst) = (root.join("src"), root.join("dst"));
+        fs::create_dir_all(src.join("docs")).unwrap();
+        fs::write(src.join("a.txt"), "a").unwrap();
+        fs::write(src.join("docs/only.txt"), "only").unwrap();
+        let job = mirror_job(&src, &dst);
+        run(&job, None, &[]).unwrap();
+
+        fs::remove_dir_all(src.join("docs")).unwrap();
+        fs::write(src.join("docs"), "a file now").unwrap();
+        fs::set_permissions(src.join("docs"), fs::Permissions::from_mode(0o000)).unwrap();
+        // Root reads everything.
+        if fs::File::open(src.join("docs")).is_err() {
+            let ran = run(&job, None, &[]);
+            assert!(matches!(ran, Ok(Run::Done { deleted: 0, .. })), "{ran:?}");
+            assert_eq!(read(dst.join("docs/only.txt")), "only");
+        }
         let _ = fs::remove_dir_all(&root);
     }
 
