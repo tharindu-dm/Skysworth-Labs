@@ -90,8 +90,9 @@ impl Laptop {
             _ if is_cool => None,
             None => Some("This computer has no power limit that can be lowered.".into()),
             Some(limit) if limit <= COOL_LONG_UW => Some(format!(
-                "The power limit is already {} W, so there is nothing to lower.",
-                limit / 1_000_000
+                "The lasting power limit is already {} W, and Cool only lowers it to {} W.",
+                limit / 1_000_000,
+                COOL_LONG_UW / 1_000_000
             )),
             Some(_) => None,
         }
@@ -149,7 +150,8 @@ impl Laptop {
             PerfMode::Powersave => "power-saver",
             PerfMode::Cool | PerfMode::Balanced => "balanced",
         };
-        let was_cool = self.is_cool(&root_client::status(&self.root));
+        let root = root_client::status(&self.root);
+        let was_cool = self.is_cool(&root);
         let cool = mode == PerfMode::Cool;
         if let Some(reason) = self.cool_blocked(was_cool).filter(|_| cool) {
             return Err(reason);
@@ -161,8 +163,9 @@ impl Laptop {
             self.profiles.set(profile)?;
         }
         if let Err(e) = root_client::send(&self.root, RootCommand::SetCool { on: cool }) {
-            // Without a limit in force there was nothing for the root service to lift.
-            if cool || was_cool {
+            // Without a root service or a limit in force there was nothing to lift. One that
+            // answers and still fails has a limit left over from Cool.
+            if cool || was_cool || root.is_ok() {
                 return Err(e);
             }
         }
