@@ -70,6 +70,9 @@ struct Record {
     core_lock: Lock,
     #[serde(default)]
     mem_lock: Lock,
+    /// A change or an undo has begun and did not end well, so what the card has is uncertain.
+    #[serde(default)]
+    unfinished: bool,
 }
 
 /// A clock lock made here. The card cannot be asked for its locks.
@@ -95,9 +98,12 @@ impl Tuner {
 
     /// Sets the card as asked, or leaves it as it was.
     pub fn apply(&self, tuning: &GpuTuning) -> Result<(), String> {
+        let known = self.record();
+        if known.as_ref().is_some_and(|record| record.unfinished) {
+            return Err("an earlier GPU change could not be finished; undo it first".into());
+        }
         let mut card = (self.open)()?;
         let now = card.values();
-        let known = self.record();
         let mut record = known.clone().unwrap_or(Record { before: Some(now), ..Record::default() });
         let ranges = card.ranges();
         let wanted = plan(tuning, &ranges, &now, &record)?;
@@ -105,11 +111,12 @@ impl Tuner {
             return Ok(());
         }
         // Without a record there would be no way back.
-        let mut ahead = record.clone();
+        let mut ahead = Record { unfinished: true, ..record.clone() };
         ahead.core_lock.ours |= wanted.iter().any(|s| matches!(s, Setting::CoreLock(_)));
         ahead.mem_lock.ours |= wanted.iter().any(|s| matches!(s, Setting::MemLock(_)));
         self.save(&ahead)?;
 
+        let first = record.clone();
         let mut undo = Vec::new();
         for setting in wanted {
             let back = earlier(setting, &now, &ranges, &record);
@@ -117,9 +124,20 @@ impl Tuner {
             let lock = matches!(setting, Setting::CoreLock(_) | Setting::MemLock(_));
             undo.extend(back.filter(|_| !lock));
             if let Err(why) = set_checked(card.as_mut(), setting) {
-                let stuck: Vec<_> =
-                    undo.into_iter().rev().filter_map(|s| set_checked(card.as_mut(), s).err()).collect();
+                let mut stuck = Vec::new();
+                for setting in undo.into_iter().rev() {
+                    match (set_checked(card.as_mut(), setting), setting) {
+                        (Err(why), _) => stuck.push(why),
+                        (Ok(()), Setting::CoreLock(_)) => record.core_lock = first.core_lock,
+                        (Ok(()), Setting::MemLock(_)) => record.mem_lock = first.mem_lock,
+                        _ => {}
+                    }
+                }
                 if !stuck.is_empty() {
+                    // Only the locks that are still there are ours. If this fails, the record names
+                    // those that were planned too.
+                    record.unfinished = true;
+                    let _ = self.save(&record);
                     return Err(format!("{why}; putting it back failed: {}", stuck.join(", ")));
                 }
                 // If this fails, the record names too much, and a reset only does more than it must.
@@ -149,7 +167,9 @@ impl Tuner {
             return Ok(());
         }
         let mut card = (self.open)()?;
-        let record = self.record().unwrap_or_default();
+        let record = Record { unfinished: true, ..self.record().unwrap_or_default() };
+        // Not worth giving up the undo for.
+        let _ = self.save(&record);
         let unknown = record.before.is_none();
         let before = record.before.unwrap_or_default();
         let power = before.power_mw.or(card.ranges().default_power_mw);

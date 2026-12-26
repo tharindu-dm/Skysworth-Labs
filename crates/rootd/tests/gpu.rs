@@ -217,22 +217,17 @@ fn a_lock_that_got_stuck_is_removed_later() {
 }
 
 #[test]
-fn a_lock_that_was_only_planned_is_never_put_back() {
+fn nothing_is_built_on_an_unfinished_change() {
     let bench = Bench::new();
     // Fails before the lock is made, and the power limit cannot be taken back.
     bench.card().fails = Some(|s| matches!(s, Setting::MemOffset(500) | Setting::PowerMw(80_500)));
     assert!(bench.tuner().apply(&tuning()).unwrap_err().contains("putting it back failed"));
-    // The next try makes another lock and has to take it back.
-    bench.card().fails = Some(|s| matches!(s, Setting::MemLock(Some(_))));
-    let next = GpuTuning {
-        locked_core_min_mhz: Some(300),
-        locked_mem_min_mhz: Some(405),
-        locked_mem_max_mhz: Some(5001),
-        ..tuning()
-    };
-    assert!(bench.tuner().apply(&next).is_err());
-    assert_eq!(bench.locks(), [None; 2]);
+    // Nothing more is built on that until it is undone.
     bench.card().fails = None;
+    bench.card().log.clear();
+    assert!(bench.tuner().apply(&tuning()).unwrap_err().contains("undo it first"));
+    assert!(bench.card().log.is_empty());
+    assert_eq!(bench.locks(), [None; 2]);
     bench.tuner().reset().unwrap();
     bench.untouched();
 }
@@ -244,6 +239,20 @@ fn a_refused_lock_leaves_the_one_of_another_program() {
     bench.card().locks = theirs;
     bench.card().fails = Some(|s| matches!(s, Setting::CoreLock(Some(_))));
     assert!(bench.tuner().apply(&tuning()).is_err());
+    assert_eq!((bench.values(), bench.locks()), (BEFORE, theirs));
+}
+
+#[test]
+fn a_refused_lock_is_not_ours_even_if_the_rest_is_stuck() {
+    let bench = Bench::new();
+    let theirs = [Some((300, 1500)), Some((405, 5001))];
+    bench.card().locks = theirs;
+    // The core lock is refused, the memory lock never tried, and the power limit gets stuck.
+    bench.card().fails = Some(|s| matches!(s, Setting::CoreLock(Some(_)) | Setting::PowerMw(80_500)));
+    let both = GpuTuning { locked_mem_min_mhz: Some(500), locked_mem_max_mhz: Some(6000), ..tuning() };
+    assert!(bench.tuner().apply(&both).unwrap_err().contains("putting it back failed"));
+    bench.card().fails = None;
+    bench.tuner().reset().unwrap();
     assert_eq!((bench.values(), bench.locks()), (BEFORE, theirs));
 }
 
@@ -290,6 +299,7 @@ fn a_record_that_cannot_be_finished_says_that_the_tuning_is_on() {
     assert!(error.contains("is on"), "{error}");
     assert_eq!(bench.values().core_offset, Some(100));
     fs::remove_dir(blocked).unwrap();
+    assert!(bench.tuner().apply(&tuning()).unwrap_err().contains("undo it first"));
     bench.tuner().reset().unwrap();
     bench.untouched();
 }
@@ -393,6 +403,7 @@ fn a_failed_reset_is_told_and_can_be_repeated() {
     let reply = handle_line("{\"v\":1,\"cmd\":\"reset_gpu_overclock\"}\n", &controls);
     assert!(matches!(&reply, RootResponse::Error(e) if e.contains("power limit")), "{reply:?}");
     assert_eq!(bench.card().values.core_offset, Some(30), "the rest was still tried");
+    assert!(bench.tuner().apply(&tuning()).unwrap_err().contains("undo it first"));
     bench.card().fails = None;
     let reply = handle_line("{\"v\":1,\"cmd\":\"reset_gpu_overclock\"}\n", &controls);
     assert_eq!(reply, RootResponse::Done);
