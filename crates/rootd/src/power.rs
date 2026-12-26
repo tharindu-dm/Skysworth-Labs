@@ -53,6 +53,13 @@ impl Power {
                 self.need_fan(!done.is_empty())
             }
             FanMode::Max => {
+                // Refused before anything is marked as ours, or the fans would be reset for nothing.
+                let switches = fan_switches(&self.sys);
+                self.need_fan(!switches.is_empty())?;
+                if switches.iter().all(|(_, chip)| chip.max.is_none()) {
+                    let why = "this fan driver has no full speed setting";
+                    return Err(io::Error::new(io::ErrorKind::Unsupported, why));
+                }
                 let mark = self.run.join(FANS_SET);
                 fs::write(&mark, "").map_err(|e| context(&mark, e))?;
                 if let Err(e) = self.write_max() {
@@ -239,17 +246,11 @@ impl Power {
     fn write_max(&self) -> io::Result<()> {
         let switches = fan_switches(&self.sys);
         self.need_fan(!switches.is_empty())?;
-        let mut found = false;
         for (path, chip) in switches {
             if let Some(max) = chip.max {
                 fs::write(&path, max).map_err(|e| context(&path, e))?;
-                found = true;
             }
         }
-        if found {
-            Ok(())
-        } else {
-            Err(io::Error::new(io::ErrorKind::Unsupported, "this fan driver has no full speed setting"))
-        }
+        Ok(())
     }
 }
