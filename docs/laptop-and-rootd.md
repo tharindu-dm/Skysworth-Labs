@@ -19,5 +19,6 @@
 ## Overclocking & Settings (`crates/daemon/src/overclock.rs`, `crates/daemon/src/settings.rs`)
 
 - **NVIDIA tuning:** The daemon reads clocks and limits through NVML (`libnvidia-ml.so.1`). Clock offsets, power limit, and clock locks are set by `skysworthlabs-rootd` (`crates/rootd/src/gpu.rs`), within fixed bounds, on the first GPU only. Setting them has not been verified on hardware: the service's `CapabilityBoundingSet` may be too narrow for the driver to accept writes.
-- **Known limits:** The service resets GPU clocks, power limit, and persistence mode whenever it starts or stops, which also undoes settings made by other tools.
+- **Applying and undoing:** Values outside the limits are refused. Each setting is read back, and if one fails all of them are put back. The settings from before the first change are kept in `/run/skysworthlabs/gpu.json` and return on **Undo GPU Changes** and when the service starts or stops. A GPU that was not changed here is left alone. Drivers do not report clock locks, so a lock cannot be verified. Undoing removes a lock made here and leaves one that another program made.
+- **Known limits:** The driver forgets these settings when it unloads, which can happen on hybrid laptops when nothing uses the GPU and persistence mode is off.
 - **System Info:** Battery health (`energy_full` vs `energy_full_design`, cycle count), active `sched-ext` scheduler, and `fwupdmgr` firmware update checks.
