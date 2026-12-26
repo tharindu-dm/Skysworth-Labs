@@ -38,6 +38,11 @@ units="$dest/etc/systemd/system"
 rules="$dest/etc/udev/rules.d"
 # $owner is either empty or two options, so it is deliberately unquoted.
 install -d $owner -m755 "$lib" "$etc" "$units" "$rules"
+# An earlier version hands the laptop back as it stops, and only it knows what it changed,
+# so stop it before its program is replaced. The socket too, so that nothing starts it again.
+if [ -z "$dest" ] && [ -e "$units/skysworthlabs-rootd.service" ]; then
+	systemctl stop skysworthlabs-rootd.socket skysworthlabs-rootd.service
+fi
 install $owner -m755 "$binary" "$lib/skysworthlabs-rootd"
 printf '{"allowed_uid": %s}\n' "$SUDO_UID" >"$etc/rootd.json"
 chmod 644 "$etc/rootd.json"

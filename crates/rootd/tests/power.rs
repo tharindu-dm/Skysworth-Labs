@@ -303,3 +303,14 @@ fn cool_works_without_constraint_1_and_with_mmio_zone() {
     power.restore().unwrap();
     assert_eq!(machine.get(mmio_long), "35000000");
 }
+
+#[test]
+fn a_refused_max_leaves_the_fans_of_another_program_alone() {
+    let machine = Machine::new();
+    machine.put("class/hwmon/hwmon4/name", "dell_smm\n");
+    machine.put(PWM, "1\n");
+    let mut power = machine.power();
+    assert!(power.set_fan(FanMode::Max).is_err());
+    assert_eq!(machine.get(PWM), "1");
+    assert_eq!(fs::read_dir(&machine.run).unwrap().count(), 0);
+}
