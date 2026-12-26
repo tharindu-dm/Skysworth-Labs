@@ -187,6 +187,36 @@ fn a_failed_second_change_keeps_the_first() {
 }
 
 #[test]
+fn a_lock_made_by_another_program_stays() {
+    let bench = Bench::new();
+    let theirs = [Some((300, 1500)), Some((405, 5001))];
+    bench.card().locks = theirs;
+    let unlocked = GpuTuning { locked_core_min_mhz: None, locked_core_max_mhz: None, ..tuning() };
+    bench.tuner().apply(&unlocked).unwrap();
+    bench.tuner().reset_if_applied().unwrap();
+    assert_eq!((bench.values(), bench.locks()), (BEFORE, theirs));
+
+    // Only the lock that was made here is taken away.
+    bench.tuner().apply(&tuning()).unwrap();
+    bench.tuner().reset_if_applied().unwrap();
+    assert_eq!(bench.locks(), [None, theirs[1]]);
+}
+
+#[test]
+fn a_lock_that_got_stuck_is_removed_later() {
+    let bench = Bench::new();
+    // The second lock fails, and then the first cannot be taken back.
+    bench.card().fails = Some(|s| matches!(s, Setting::MemLock(Some(_)) | Setting::CoreLock(None)));
+    let both = GpuTuning { locked_mem_min_mhz: Some(405), locked_mem_max_mhz: Some(5001), ..tuning() };
+    let error = bench.tuner().apply(&both).unwrap_err();
+    assert!(error.contains("putting it back failed"), "{error}");
+    assert_eq!(bench.locks()[0], Some((210, 2800)));
+    bench.card().fails = None;
+    bench.tuner().reset_if_applied().unwrap();
+    bench.untouched();
+}
+
+#[test]
 fn out_of_range_is_refused_not_adjusted() {
     let bench = Bench::new();
     for (wrong, says) in [

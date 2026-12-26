@@ -92,8 +92,17 @@ impl Tuner {
         let mut record = known.clone().unwrap_or(Record { before: Some(now), ..Record::default() });
         let ranges = card.ranges();
         let wanted = plan(tuning, &ranges, &now, &record)?;
-        // Without a record there would be no way back.
-        self.save(&record)?;
+        // Without a record there would be no way back. Locks are noted before they are made, because
+        // the card cannot be asked for them, and an old one until it is gone.
+        let mut ahead = record.clone();
+        for setting in &wanted {
+            match setting {
+                Setting::CoreLock(lock) => ahead.core_lock = lock.or(record.core_lock),
+                Setting::MemLock(lock) => ahead.mem_lock = lock.or(record.mem_lock),
+                _ => {}
+            }
+        }
+        self.save(&ahead)?;
 
         let mut undo = Vec::new();
         for setting in wanted {
@@ -104,9 +113,11 @@ impl Tuner {
                 if !stuck.is_empty() {
                     return Err(format!("{why}; putting it back failed: {}", stuck.join(", ")));
                 }
-                if known.is_none() {
-                    let _ = fs::remove_file(&self.state);
-                }
+                // If this fails, the record names too much, and a reset only does more than it must.
+                let _ = match &known {
+                    Some(known) => self.save(known),
+                    None => fs::remove_file(&self.state).map_err(|e| e.to_string()),
+                };
                 return Err(format!("{why}; the earlier settings were put back"));
             }
             match setting {
@@ -119,15 +130,18 @@ impl Tuner {
     }
 
     /// Puts the card back to before the first change, or to the driver's defaults if that is not
-    /// known. Every setting is tried; the record stays until all of them worked.
+    /// known. Every setting is tried; the record stays until all of them worked. A lock that was not
+    /// made here stays, unless nothing is known about what was.
     pub fn reset(&self) -> Result<(), String> {
         let mut card = (self.open)()?;
-        let before = self.record().and_then(|record| record.before).unwrap_or_default();
+        let record = self.record().unwrap_or_default();
+        let unknown = record.before.is_none();
+        let before = record.before.unwrap_or_default();
         let power = before.power_mw.or(card.ranges().default_power_mw);
         let now = card.values();
         let settings = [
-            Some(Setting::CoreLock(None)),
-            Some(Setting::MemLock(None)),
+            (unknown || record.core_lock.is_some()).then_some(Setting::CoreLock(None)),
+            (unknown || record.mem_lock.is_some()).then_some(Setting::MemLock(None)),
             Some(Setting::CoreOffset(before.core_offset.unwrap_or(0))),
             Some(Setting::MemOffset(before.mem_offset.unwrap_or(0))),
             power.map(Setting::PowerMw),
