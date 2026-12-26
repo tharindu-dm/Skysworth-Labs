@@ -71,7 +71,7 @@ fn restore_laptop(dry_run: bool) -> Result<(), Box<dyn Error>> {
     if !dry_run {
         // Told but not counted as a failure: this runs before the service starts, and a graphics driver
         // that does not answer must not keep the other controls from working.
-        if let Err(e) = tuner().reset_if_applied() {
+        if let Err(e) = tuner().reset() {
             eprintln!("could not reset the GPU: {e}");
         }
     }

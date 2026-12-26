@@ -67,9 +67,18 @@ struct Record {
     #[serde(default)]
     before: Option<Values>,
     #[serde(default)]
-    core_lock: Option<(u32, u32)>,
+    core_lock: Lock,
     #[serde(default)]
-    mem_lock: Option<(u32, u32)>,
+    mem_lock: Lock,
+}
+
+/// A clock lock made here. The card cannot be asked for its locks.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+struct Lock {
+    /// There may be one. Noted before it is made, and until it is gone.
+    ours: bool,
+    /// The one that was made for certain.
+    range: Option<(u32, u32)>,
 }
 
 type Open = dyn Fn() -> Result<Box<dyn Card>, String> + Send;
@@ -92,21 +101,21 @@ impl Tuner {
         let mut record = known.clone().unwrap_or(Record { before: Some(now), ..Record::default() });
         let ranges = card.ranges();
         let wanted = plan(tuning, &ranges, &now, &record)?;
-        // Without a record there would be no way back. Locks are noted before they are made, because
-        // the card cannot be asked for them, and an old one until it is gone.
-        let mut ahead = record.clone();
-        for setting in &wanted {
-            match setting {
-                Setting::CoreLock(lock) => ahead.core_lock = lock.or(record.core_lock),
-                Setting::MemLock(lock) => ahead.mem_lock = lock.or(record.mem_lock),
-                _ => {}
-            }
+        if wanted.is_empty() {
+            return Ok(());
         }
+        // Without a record there would be no way back.
+        let mut ahead = record.clone();
+        ahead.core_lock.ours |= wanted.iter().any(|s| matches!(s, Setting::CoreLock(_)));
+        ahead.mem_lock.ours |= wanted.iter().any(|s| matches!(s, Setting::MemLock(_)));
         self.save(&ahead)?;
 
         let mut undo = Vec::new();
         for setting in wanted {
-            undo.extend(earlier(setting, &now, &ranges, &record));
+            let back = earlier(setting, &now, &ranges, &record);
+            // A refused lock leaves the one there was, which may be another program's.
+            let lock = matches!(setting, Setting::CoreLock(_) | Setting::MemLock(_));
+            undo.extend(back.filter(|_| !lock));
             if let Err(why) = set_checked(card.as_mut(), setting) {
                 let stuck: Vec<_> =
                     undo.into_iter().rev().filter_map(|s| set_checked(card.as_mut(), s).err()).collect();
@@ -118,21 +127,27 @@ impl Tuner {
                     Some(known) => self.save(known),
                     None => fs::remove_file(&self.state).map_err(|e| e.to_string()),
                 };
-                return Err(format!("{why}; the earlier settings were put back"));
+                return Err(format!(
+                    "{why}; the earlier settings were put back, as far as the driver tells them"
+                ));
             }
+            undo.extend(back.filter(|_| lock));
             match setting {
-                Setting::CoreLock(lock) => record.core_lock = lock,
-                Setting::MemLock(lock) => record.mem_lock = lock,
+                Setting::CoreLock(range) => record.core_lock = Lock { ours: range.is_some(), range },
+                Setting::MemLock(range) => record.mem_lock = Lock { ours: range.is_some(), range },
                 _ => {}
             }
         }
-        self.save(&record)
+        self.save(&record).map_err(|e| format!("the tuning is on and can be undone, but {e}"))
     }
 
     /// Puts the card back to before the first change, or to the driver's defaults if that is not
-    /// known. Every setting is tried; the record stays until all of them worked. A lock that was not
-    /// made here stays, unless nothing is known about what was.
+    /// known. Without a change made here the driver is not even opened. Every setting is tried; the
+    /// record stays until all of them worked.
     pub fn reset(&self) -> Result<(), String> {
+        if !self.state.exists() {
+            return Ok(());
+        }
         let mut card = (self.open)()?;
         let record = self.record().unwrap_or_default();
         let unknown = record.before.is_none();
@@ -140,8 +155,8 @@ impl Tuner {
         let power = before.power_mw.or(card.ranges().default_power_mw);
         let now = card.values();
         let settings = [
-            (unknown || record.core_lock.is_some()).then_some(Setting::CoreLock(None)),
-            (unknown || record.mem_lock.is_some()).then_some(Setting::MemLock(None)),
+            (unknown || record.core_lock.ours).then_some(Setting::CoreLock(None)),
+            (unknown || record.mem_lock.ours).then_some(Setting::MemLock(None)),
             Some(Setting::CoreOffset(before.core_offset.unwrap_or(0))),
             Some(Setting::MemOffset(before.mem_offset.unwrap_or(0))),
             power.map(Setting::PowerMw),
@@ -161,15 +176,6 @@ impl Tuner {
                 Err(format!("{}: {e}", self.state.display()))
             }
             _ => Ok(()),
-        }
-    }
-
-    /// [`Self::reset`] if anything was changed. The driver is not even opened otherwise.
-    pub fn reset_if_applied(&self) -> Result<(), String> {
-        if self.state.exists() {
-            self.reset()
-        } else {
-            Ok(())
         }
     }
 
@@ -206,10 +212,10 @@ fn plan(tuning: &GpuTuning, ranges: &Ranges, now: &Values, record: &Record) -> R
     wanted.push(Setting::MemOffset(tuning.mem_offset_mhz));
     wanted.retain(|setting| !is_set(*setting, now, 0));
     // Nobody can see a lock another program made, so it is only taken away if it was made here.
-    if core_lock.is_some() || record.core_lock.is_some() {
+    if core_lock.is_some() || record.core_lock.ours {
         wanted.push(Setting::CoreLock(core_lock));
     }
-    if mem_lock.is_some() || record.mem_lock.is_some() {
+    if mem_lock.is_some() || record.mem_lock.ours {
         wanted.push(Setting::MemLock(mem_lock));
     }
     Ok(wanted)
@@ -281,8 +287,8 @@ fn earlier(setting: Setting, now: &Values, ranges: &Ranges, record: &Record) -> 
         Setting::PowerMw(_) => Setting::PowerMw(now.power_mw.or(ranges.default_power_mw)?),
         Setting::CoreOffset(_) => Setting::CoreOffset(now.core_offset.unwrap_or(0)),
         Setting::MemOffset(_) => Setting::MemOffset(now.mem_offset.unwrap_or(0)),
-        Setting::CoreLock(_) => Setting::CoreLock(record.core_lock),
-        Setting::MemLock(_) => Setting::MemLock(record.mem_lock),
+        Setting::CoreLock(_) => Setting::CoreLock(record.core_lock.range),
+        Setting::MemLock(_) => Setting::MemLock(record.mem_lock.range),
     })
 }
 
