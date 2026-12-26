@@ -83,8 +83,9 @@ impl Power {
             let now = self.limits()?;
             if now.long <= COOL_LONG_UW {
                 let why = format!(
-                    "the power limit is already {} W, so there is nothing to lower",
-                    now.long / 1_000_000
+                    "the lasting power limit is already {} W, and Cool only lowers it to {} W",
+                    now.long / 1_000_000,
+                    COOL_LONG_UW / 1_000_000
                 );
                 return Err(io::Error::new(io::ErrorKind::Unsupported, why));
             }
@@ -105,8 +106,9 @@ impl Power {
         Ok(())
     }
 
+    /// Whether Cool is on and its limits hold. Lowers them first if something raised them.
     pub fn is_cool(&self) -> bool {
-        self.cool.is_some() && self.has_saved_limits()
+        self.has_saved_limits() && self.cool.is_some_and(|target| self.lower_to(target).is_ok())
     }
 
     /// Lowers what is above `target`, and checks that the processor took it.

@@ -253,6 +253,19 @@ fn a_refused_limit_gives_the_reason() {
 }
 
 #[test]
+fn a_limit_that_stays_is_reported_on_every_try() {
+    let machine = Machine::new();
+    machine.sensors("25000000");
+    // The root service gave Cool up, but could not put the limit back.
+    let root = machine.root_with_status(NOT_COOL, "{\"error\":\"limit stuck\"}\n");
+    let mut service = machine.service(root);
+    for _ in 0..2 {
+        let reply = service.handle(Command::SetMode { mode: PerfMode::Balanced });
+        assert_eq!(reply, Response::Error("The root service reported: limit stuck".into()));
+    }
+}
+
+#[test]
 fn profiles_still_change_without_the_root_service_when_not_cool() {
     let machine = Machine::new();
     machine.sensors("45000000");

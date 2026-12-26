@@ -109,6 +109,22 @@ fn the_status_tells_whether_cool_is_on() {
 }
 
 #[test]
+fn cool_is_only_reported_while_the_limit_holds() {
+    let machine = Machine::new();
+    let mut power = machine.power();
+    power.set_cool(true).unwrap();
+    // Raised by the firmware: lowered again before answering.
+    machine.put(LONG, "45000000\n");
+    assert!(power.is_cool());
+    assert_eq!(machine.limits(), cool());
+    // A limit that can no longer be read or set.
+    fs::remove_file(machine.sys.join(LONG)).unwrap();
+    assert!(!power.is_cool());
+    machine.put(LONG, "45000000\n");
+    assert!(power.is_cool(), "it is tried again");
+}
+
+#[test]
 fn off_without_cool_changes_nothing() {
     let machine = Machine::new();
     machine.put(LONG, "30000000\n");
