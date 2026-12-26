@@ -136,11 +136,11 @@ fn tuning_is_set_and_reset_returns_the_earlier_values() {
 
     // A second change must not take the first for the earlier values.
     bench.tuner().apply(&GpuTuning { core_offset_mhz: 50, ..tuning() }).unwrap();
-    bench.tuner().reset_if_applied().unwrap();
+    bench.tuner().reset().unwrap();
     bench.untouched();
 
     bench.card().log.clear();
-    bench.tuner().reset_if_applied().unwrap();
+    bench.tuner().reset().unwrap();
     assert!(bench.card().log.is_empty(), "nothing was changed since");
 }
 
@@ -193,12 +193,12 @@ fn a_lock_made_by_another_program_stays() {
     bench.card().locks = theirs;
     let unlocked = GpuTuning { locked_core_min_mhz: None, locked_core_max_mhz: None, ..tuning() };
     bench.tuner().apply(&unlocked).unwrap();
-    bench.tuner().reset_if_applied().unwrap();
+    bench.tuner().reset().unwrap();
     assert_eq!((bench.values(), bench.locks()), (BEFORE, theirs));
 
     // Only the lock that was made here is taken away.
     bench.tuner().apply(&tuning()).unwrap();
-    bench.tuner().reset_if_applied().unwrap();
+    bench.tuner().reset().unwrap();
     assert_eq!(bench.locks(), [None, theirs[1]]);
 }
 
@@ -212,7 +212,85 @@ fn a_lock_that_got_stuck_is_removed_later() {
     assert!(error.contains("putting it back failed"), "{error}");
     assert_eq!(bench.locks()[0], Some((210, 2800)));
     bench.card().fails = None;
-    bench.tuner().reset_if_applied().unwrap();
+    bench.tuner().reset().unwrap();
+    bench.untouched();
+}
+
+#[test]
+fn a_lock_that_was_only_planned_is_never_put_back() {
+    let bench = Bench::new();
+    // Fails before the lock is made, and the power limit cannot be taken back.
+    bench.card().fails = Some(|s| matches!(s, Setting::MemOffset(500) | Setting::PowerMw(80_500)));
+    assert!(bench.tuner().apply(&tuning()).unwrap_err().contains("putting it back failed"));
+    // The next try makes another lock and has to take it back.
+    bench.card().fails = Some(|s| matches!(s, Setting::MemLock(Some(_))));
+    let next = GpuTuning {
+        locked_core_min_mhz: Some(300),
+        locked_mem_min_mhz: Some(405),
+        locked_mem_max_mhz: Some(5001),
+        ..tuning()
+    };
+    assert!(bench.tuner().apply(&next).is_err());
+    assert_eq!(bench.locks(), [None; 2]);
+    bench.card().fails = None;
+    bench.tuner().reset().unwrap();
+    bench.untouched();
+}
+
+#[test]
+fn a_refused_lock_leaves_the_one_of_another_program() {
+    let bench = Bench::new();
+    let theirs = [Some((300, 1500)), None];
+    bench.card().locks = theirs;
+    bench.card().fails = Some(|s| matches!(s, Setting::CoreLock(Some(_))));
+    assert!(bench.tuner().apply(&tuning()).is_err());
+    assert_eq!((bench.values(), bench.locks()), (BEFORE, theirs));
+}
+
+#[test]
+fn undo_without_a_change_does_nothing() {
+    let bench = Bench::new();
+    bench.tuner().reset().unwrap();
+    // Asking for what the card already has is no change either.
+    let same = GpuTuning {
+        core_offset_mhz: 30,
+        mem_offset_mhz: 0,
+        power_w: 80,
+        locked_core_min_mhz: None,
+        locked_core_max_mhz: None,
+        ..tuning()
+    };
+    bench.tuner().apply(&same).unwrap();
+    assert!(bench.card().log.is_empty());
+    bench.untouched();
+}
+
+#[test]
+fn a_record_that_cannot_be_finished_says_that_the_tuning_is_on() {
+    let bench = Bench::new();
+    let blocked = bench.run.join("gpu.part");
+    let card = Arc::clone(&bench.card);
+    // The folder in the way appears while the card is being changed.
+    struct Blocks(Pretend, PathBuf);
+    impl Card for Blocks {
+        fn values(&self) -> Values {
+            self.0.values()
+        }
+        fn ranges(&self) -> Ranges {
+            self.0.ranges()
+        }
+        fn set(&mut self, setting: Setting) -> Result<(), Refused> {
+            let _ = fs::create_dir(&self.1);
+            self.0.set(setting)
+        }
+    }
+    let path = blocked.clone();
+    let open = move || Ok(Box::new(Blocks(Pretend(Arc::clone(&card)), path.clone())) as Box<dyn Card>);
+    let error = Tuner::new(&bench.run, Box::new(open)).apply(&tuning()).unwrap_err();
+    assert!(error.contains("is on"), "{error}");
+    assert_eq!(bench.values().core_offset, Some(100));
+    fs::remove_dir(blocked).unwrap();
+    bench.tuner().reset().unwrap();
     bench.untouched();
 }
 
@@ -325,7 +403,7 @@ fn a_failed_reset_is_told_and_can_be_repeated() {
 fn a_record_of_an_earlier_version_resets_to_the_defaults() {
     let bench = Bench::new();
     fs::write(bench.run.join("gpu.json"), "{\"active\":true}\n").unwrap();
-    bench.tuner().reset_if_applied().unwrap();
+    bench.tuner().reset().unwrap();
     let values = bench.card().values;
     assert_eq!((values.core_offset, values.power_mw), (Some(0), Some(95_000)));
     assert_eq!(values.persistence, Some(true), "nobody knows who switched it on");
