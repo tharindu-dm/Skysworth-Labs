@@ -478,19 +478,24 @@ impl Network {
         }))
     }
 
-    /// For when the noted values are lost: where a link still has ours, what new links get.
+    /// For when the noted values are lost: where a link still has ours, what new links get. A link
+    /// with only one or two of them has those from someone else.
     fn guess(&self) -> Saved {
         let links = fs::read_dir(self.sys.join("class/net")).into_iter().flatten().flatten();
         let names = links.filter_map(|link| link.file_name().into_string().ok());
         let mut saved = Saved::default();
+        let read = |key: &str| fs::read_to_string(self.sysctl(key)).ok();
         for name in names.filter(|name| self.kind(name).is_some()) {
-            for (setting, ours) in SETTINGS {
-                let key = format!("{name}/{setting}");
-                let read = |key: &str| fs::read_to_string(self.sysctl(key)).ok();
-                if read(&key).is_some_and(|now| now.trim() == ours) {
-                    if let Some(value) = read(&format!("default/{setting}")) {
-                        saved.sysctls.insert(key, value.trim().into());
-                    }
+            let mut ours = SETTINGS.to_vec();
+            ours.retain(|(setting, value)| {
+                read(&format!("{name}/{setting}")).is_some_and(|now| now.trim() == *value)
+            });
+            if ours.len() < 3 {
+                continue;
+            }
+            for (setting, _) in ours {
+                if let Some(value) = read(&format!("default/{setting}")) {
+                    saved.sysctls.insert(format!("{name}/{setting}"), value.trim().into());
                 }
             }
         }
