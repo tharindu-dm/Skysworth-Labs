@@ -136,5 +136,10 @@ ln -s "$(command -v dirname)" "$root/nodpkg/dirname"
 check "the deb builder refuses without dpkg-deb" refused env PATH="$root/nodpkg" "$(command -v sh)" "$here/deb/build.sh" "$root/debout"
 check "the deb builder says that dpkg-deb is missing" sh -c "env PATH='$root/nodpkg' '$(command -v sh)' '$here/deb/build.sh' '$root/debout' 2>&1 | grep -q 'dpkg-deb is missing'"
 
+# Lower is better, 4.0 at most. Older versions of systemd cannot judge a file.
+if systemd-analyze --help 2>/dev/null | grep -q -- --offline; then
+	check "the root service stays well sandboxed" systemd-analyze security --offline=true --threshold=40 "$here/skysworthlabs-rootd.service"
+fi
+
 [ "$failed" = 0 ] && echo "package layout tests passed"
 exit "$failed"

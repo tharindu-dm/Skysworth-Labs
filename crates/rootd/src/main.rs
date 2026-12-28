@@ -1,7 +1,7 @@
 //! `skysworthlabs-rootd`: started by systemd on the first connection to its socket.
 use serde::Deserialize;
 use skysworthlabs_rootd::network::{Network, Programs};
-use skysworthlabs_rootd::{gpu, peer_creds, power::Power, serve_client, tuning::Tuner, Controls};
+use skysworthlabs_rootd::{gpu, power::Power, serve as serve_connections, tuning::Tuner, Controls};
 use std::error::Error;
 use std::fs;
 use std::os::fd::FromRawFd;
@@ -140,26 +140,7 @@ fn serve() -> Result<(), Box<dyn Error>> {
             failing = result.is_err();
         }
     });
-    for stream in listener.incoming() {
-        let stream = match stream {
-            Ok(stream) => stream,
-            Err(e) => {
-                eprintln!("accept failed: {e}");
-                continue;
-            }
-        };
-        let controls = Arc::clone(&controls);
-        let allowed_gids = config.allowed_gids.clone();
-        thread::spawn(move || {
-            let served = peer_creds(&stream).and_then(|(uid, gid)| {
-                let allowed = if allowed_gids.contains(&gid) { uid } else { config.allowed_uid };
-                serve_client(&stream, uid, allowed, &controls)
-            });
-            if let Err(e) = served {
-                eprintln!("client error: {e}");
-            }
-        });
-    }
+    serve_connections(&listener, config.allowed_uid, &config.allowed_gids, &controls);
     Ok(())
 }
 

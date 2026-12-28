@@ -65,4 +65,3 @@ gtk-update-icon-cache -qtf /usr/share/icons/hicolor 2>/dev/null || :
 /usr/share/applications/skysworthlabs-app.desktop
 /usr/share/icons/hicolor/*/apps/skysworthlabs.png
 /usr/share/icons/hicolor/scalable/apps/skysworthlabs.svg
-/usr/share/polkit-1/actions/io.skysworthlabs.rootd.policy

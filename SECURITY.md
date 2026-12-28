@@ -5,10 +5,10 @@
 Skysworth Labs separates unprivileged peripheral/storage management from privileged laptop controls:
 
 - **`skysworthlabsd`** runs as an unprivileged systemd user service and accesses Logitech `hidraw` devices via `uaccess` (`packaging/70-skysworthlabs.rules`).
-- **`skysworthlabs-rootd`** runs via systemd socket activation (`/run/skysworthlabs/rootd.sock`) with hardened systemd sandboxing (`NoNewPrivileges=yes`, `ProtectHome=yes`, `ProtectSystem=strict`, `PrivateTmp=yes`, `CapabilityBoundingSet=CAP_NET_ADMIN CAP_SYS_RAWIO`).
+- **`skysworthlabs-rootd`** runs via systemd socket activation (`/run/skysworthlabs/rootd.sock`) in a systemd sandbox: two capabilities (`CAP_NET_ADMIN` for `nft` and `ip`, `CAP_SYS_ADMIN` because the NVIDIA driver requires it), no home folders, a read-only file system apart from `/run/skysworthlabs` and the kernel's own files, no devices except the NVIDIA card, no internet sockets, and a system-call filter. `CAP_SYS_ADMIN` is a broad right, so the sandbox limits the damage of a bug but does not rule it out.
 - **Caller Verification:** `skysworthlabs-rootd` verifies `SO_PEERCRED` caller UID against `/etc/skysworthlabs/rootd.json` and only executes strictly allowlisted hardware operations.
 - **Reversibility:** When the service stops or restarts, it restores the saved power limits, hands the fans back to the firmware, removes its `nftables` table and routes, and resets the GPU settings.
-- **Zero Telemetry:** Skysworth Labs makes no outbound network requests and collects no analytics or crash reports. It calls system services such as `fwupdmgr`, which have their own network behaviour.
+- **Zero Telemetry:** Skysworth Labs makes no outbound network requests and collects no analytics or crash reports. Both services are started without the right to open internet sockets, so systemd enforces this. It calls system services such as `fwupdmgr`, which have their own network behaviour.
 
 ## What You Trust When Installing
 

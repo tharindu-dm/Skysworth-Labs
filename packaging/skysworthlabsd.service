@@ -5,6 +5,16 @@ Description=Skysworth Labs device service
 ExecStart=%h/.local/bin/skysworthlabsd
 Restart=on-failure
 RestartSec=2
+NoNewPrivileges=yes
+# This computer, device events and Bluetooth: the service cannot open an internet connection.
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_BLUETOOTH
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
 
 [Install]
 WantedBy=default.target

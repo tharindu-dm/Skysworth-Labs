@@ -30,6 +30,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Damaged settings files are kept as `.bad-…` beside the original instead of being replaced by the next change, and Network Center says when its choices were lost.
 - Lighting returns after a keyboard is plugged in again even if watching for devices failed once, or the system took a moment to give access to the keyboard.
 - A long backup no longer holds up the check that keeps power limits and network choices in place, and stopping the service lets a write to the mouse finish.
+- The root service refuses callers it does not know without reading their request, and answers a limited number of connections at a time.
+- Network Center also pauses link choices for a VPN that carries only IPv6, and while the system cannot tell whether there is one.
+- Both services run in a much tighter systemd sandbox. Neither can open an internet connection, and the root service sees no device except the NVIDIA card.
 - Root service errors name the right fix for both installs (`skysworthlabs-root-setup` for a package, `./install-root` from source), and the "service is not running" errors in the app and CLI say how to start it.
 - Device descriptors in `~/.config/skysworthlabs/devices/` are now read by the daemon, and descriptors with malformed USB ids are skipped.
 - The root service no longer panics on a GPU whose reported tuning limits are inverted or outside the safety range.
