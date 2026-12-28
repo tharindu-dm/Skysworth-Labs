@@ -134,9 +134,15 @@ fn damaged_choices_are_set_aside_and_said_to_be_lost() {
     let half = fs::read_to_string(folder.join("network.json")).unwrap()[..30].to_string();
     fs::write(folder.join("network.json"), &half).unwrap();
 
-    let second = machine.service(socket);
-    let lost = view(&second, Command::Network).state.unwrap().error.unwrap();
+    // The root service is away at first, and the daemon restarts before it is back.
+    let early = machine.service(machine.dir.join("nobody.sock"));
+    let lost = view(&early, Command::Network).root.unwrap();
     assert!(lost.contains("could not be read") && lost.contains("network.json.bad-"), "{lost}");
+    assert!(early.reapply_network().is_err());
+
+    let second = machine.service(socket.clone());
+    let lost = view(&second, Command::Network).state.unwrap().error.unwrap();
+    assert!(lost.contains("were lost") && lost.contains("network.json.bad-"), "{lost}");
     // The page shows it as off, so it must not go on running unseen.
     second.reapply_network().unwrap();
     assert!(!machine.sent().last().unwrap().enabled);
@@ -148,6 +154,7 @@ fn damaged_choices_are_set_aside_and_said_to_be_lost() {
     let kept = kept.filter(|p| p.to_string_lossy().contains("network.json.bad-")).collect::<Vec<_>>();
     assert_eq!(kept.len(), 1);
     assert_eq!(fs::read_to_string(&kept[0]).unwrap(), half);
+    assert_eq!(view(&machine.service(socket), Command::Network).state.unwrap().error, None);
 }
 
 #[test]
