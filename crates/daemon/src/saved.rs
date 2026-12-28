@@ -18,8 +18,13 @@ pub fn load<T: DeserializeOwned>(path: &Path, usable: impl Fn(&T) -> bool) -> Re
         return Ok(saved);
     }
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    let mut aside = path.as_os_str().to_owned();
-    aside.push(format!(".bad-{now}"));
+    let aside_at = |at: u64| {
+        let mut aside = path.as_os_str().to_owned();
+        aside.push(format!(".bad-{at}"));
+        aside
+    };
+    // Never in place of one that is kept already.
+    let aside = (now..).map(aside_at).find(|aside| !Path::new(aside).exists()).unwrap_or_default();
     let told = match fs::rename(path, &aside) {
         Ok(()) => format!("{} could not be read and is now {}", path.display(), aside.to_string_lossy()),
         Err(e) => format!("{} could not be read or set aside: {e}", path.display()),
@@ -51,4 +56,25 @@ pub fn write_whole(path: &Path, bytes: &[u8]) -> io::Result<()> {
     file.write_all(bytes)?;
     file.sync_all()?;
     fs::rename(tmp, path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_damaged_file_is_kept() {
+        let dir = std::env::temp_dir().join(format!("sl-saved-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("choices.json");
+        for damaged in ["one", "two", "three"] {
+            fs::write(&path, damaged).unwrap();
+            load::<bool>(&path, |_| true).unwrap_err();
+        }
+        let files = fs::read_dir(&dir).unwrap().flatten();
+        let mut kept: Vec<_> = files.map(|f| fs::read_to_string(f.path()).unwrap()).collect();
+        kept.sort();
+        assert_eq!(kept, ["one", "three", "two"]);
+        fs::remove_dir_all(dir).unwrap();
+    }
 }
