@@ -264,7 +264,7 @@ fn a_part_that_is_busy_holds_up_no_other() {
     impl Profiles for Slow {
         fn get(&mut self) -> Result<String, String> {
             self.0.send(()).unwrap();
-            let _ = self.1.lock().unwrap().recv_timeout(Duration::from_secs(20));
+            self.1.lock().unwrap().recv_timeout(Duration::from_secs(20)).expect("held up the others");
             Err("slow".into())
         }
         fn set(&mut self, _name: &str) -> Result<(), String> {

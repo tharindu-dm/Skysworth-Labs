@@ -6,7 +6,8 @@ use skysworthlabs_daemon::performance::Profiles;
 use skysworthlabs_hidpp::fake::FakeDevice;
 use std::path::Path;
 
-/// Nothing connected or installed, and every file below `dir`.
+/// Nothing connected or installed, and every file below `dir`. Only the readings of drives, NVIDIA
+/// cards, Bluetooth devices and firmware updates still ask this computer, so tests must not expect any.
 pub fn setup(dir: &Path) -> Setup<FakeDevice> {
     Setup {
         sys: dir.join("sys"),
