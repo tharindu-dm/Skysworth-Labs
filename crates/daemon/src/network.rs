@@ -22,8 +22,15 @@ pub struct Center {
 impl Center {
     pub fn new(saved: PathBuf, root: PathBuf, data: Vec<PathBuf>) -> Self {
         let loaded = saved::load(&saved, |_: &NetConfig| true);
-        let lost =
-            loaded.as_ref().err().map(|e| format!("Your choices were lost, please make them again: {e}"));
+        let why = match &loaded {
+            Ok(Some(_)) => None,
+            // The service may have restarted before the root service could be told.
+            Ok(None) => {
+                saved::set_aside(&saved).map(|file| format!("the damaged file is {}", file.display()))
+            }
+            Err(e) => Some(e.clone()),
+        };
+        let lost = why.map(|why| format!("Your choices were lost, please make them again: {why}"));
         let config = loaded.ok().flatten().unwrap_or_default();
         Self { saved, root, data, config, names: HashMap::new(), failed: None, lost }
     }
@@ -38,7 +45,10 @@ impl Center {
     pub fn view(&mut self) -> NetworkView {
         let (mut state, root) = match self.state() {
             Ok(state) => (Some(state), None),
-            Err(reason) => (None, Some(reason)),
+            // Choices can be made without the root service too, and making one ends the warning.
+            Err(reason) => {
+                (None, Some(self.lost.as_ref().map_or(reason.clone(), |lost| format!("{reason} {lost}"))))
+            }
         };
         // Saved as on but not running must never look like it works.
         if let Some(state) = state.as_mut().filter(|s| self.config.enabled && !s.enabled) {

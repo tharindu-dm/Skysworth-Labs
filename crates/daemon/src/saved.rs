@@ -3,7 +3,7 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 use std::fs::{self, File};
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// `None` if nothing was saved yet. A file that cannot be read or is not `usable` is moved out
@@ -26,6 +26,13 @@ pub fn load<T: DeserializeOwned>(path: &Path, usable: impl Fn(&T) -> bool) -> Re
     };
     eprintln!("{told}");
     Err(told)
+}
+
+/// A damaged file that [`load`] moved out of the way earlier, even before a restart.
+pub fn set_aside(path: &Path) -> Option<PathBuf> {
+    let name = format!("{}.bad-", path.file_name()?.to_str()?);
+    let files = std::fs::read_dir(path.parent()?).ok()?.flatten();
+    files.filter(|f| f.file_name().to_string_lossy().starts_with(&name)).map(|f| f.path()).max()
 }
 
 pub fn save(path: &Path, value: &impl Serialize) -> io::Result<()> {
