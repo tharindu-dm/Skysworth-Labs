@@ -474,7 +474,12 @@ impl Network {
         let bytes = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         Ok(serde_json::from_slice(&bytes).unwrap_or_else(|e| {
             eprintln!("network: {}: {e}; going by the system's defaults", path.display());
-            self.guess()
+            let guess = self.guess();
+            // Restoring changes what the guess goes by, so another try must find it noted.
+            if let Err(e) = self.save(&guess) {
+                eprintln!("network: {e}");
+            }
+            guess
         }))
     }
 
