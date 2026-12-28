@@ -12,6 +12,8 @@ systemctl --user stop skysworthlabsd.service 2>/dev/null || true
 daemon=$!
 restore() {
   kill $daemon 2>/dev/null || true
+  # It may still be writing to a device, which the installed service must not join in.
+  wait $daemon 2>/dev/null || true
   [ "$was_active" != active ] || systemctl --user start skysworthlabsd.service
 }
 trap restore EXIT
