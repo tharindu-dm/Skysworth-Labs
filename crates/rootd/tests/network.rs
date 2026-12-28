@@ -375,8 +375,15 @@ fn a_damaged_note_of_the_old_settings_does_not_block_the_cleanup() {
         // Someone chose another value since; that one is not ours to change.
         fs::write(machine.sysctl("wlan0", "arp_announce"), "1\n").unwrap();
         fs::write(machine.root.join("run/network.json"), damaged).unwrap();
+        // Nor is a link that was never used, though someone chose a value that we use too.
+        machine.dir("sys/class/net/eno2/device");
+        machine.dir("proc/sys/net/ipv4/conf/eno2");
+        for (setting, value) in SYSCTLS.into_iter().zip(["2\n", "0\n", "0\n", "0\n"]) {
+            fs::write(machine.sysctl("eno2", setting), value).unwrap();
+        }
 
         machine.network().teardown().unwrap();
+        assert_eq!(machine.read_sysctl("eno2", "rp_filter"), "2");
         assert!(machine.table().is_empty());
         for link in ["eno1", "wlan0"] {
             for setting in &SYSCTLS[..3] {
