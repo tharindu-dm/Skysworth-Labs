@@ -5,6 +5,7 @@ use skysworthlabs_rootd::network::{Network, Runner};
 use skysworthlabs_rootd::ruleset::{render, Group, Lane, Links};
 use std::collections::BTreeMap;
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -393,6 +394,24 @@ fn a_damaged_note_of_the_old_settings_does_not_block_the_cleanup() {
         assert_eq!(machine.read_sysctl("wlan0", "arp_announce"), "1");
         machine.network().set(config(&[])).unwrap();
     }
+}
+
+#[test]
+fn a_cleanup_that_fails_half_way_is_finished_after_a_damaged_note() {
+    let machine = Machine::new();
+    machine.dir("proc/sys/net/ipv4/conf/default");
+    for setting in SYSCTLS {
+        fs::write(machine.sysctl("default", setting), "0\n").unwrap();
+    }
+    machine.network().set(config(&[])).unwrap();
+    fs::write(machine.root.join("run/network.json"), "").unwrap();
+    let stuck = machine.sysctl("eno1", "rp_filter");
+    let writable = fs::metadata(&stuck).unwrap().permissions();
+    fs::set_permissions(&stuck, fs::Permissions::from_mode(0o444)).unwrap();
+    machine.network().teardown().unwrap_err();
+    fs::set_permissions(&stuck, writable).unwrap();
+    machine.network().teardown().unwrap();
+    assert_eq!(machine.read_sysctl("eno1", "rp_filter"), "0");
 }
 
 #[test]
